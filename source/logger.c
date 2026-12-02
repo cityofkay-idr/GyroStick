@@ -101,7 +101,10 @@ bool logger_start(DiagnosticLogger *logger) {
         "fused_reset_error,fused_start_error,fused_read_error,"
         "fused_count,fused_sample,fused_updated,"
         "fused_raw3,fused_raw4,fused_raw5,rest_valid,at_rest,"
-        "stick_x,stick_y\n";
+        "stick_x,stick_y,joy_alpha_x,joy_alpha_y,joy_alpha_z,"
+        "joy2_active,joy2_id,joy2_style,joy2_error,joy2_count,joy2_sample,joy2_updated,"
+        "joy2_gx,joy2_gy,joy2_gz,joy2_ax,joy2_ay,joy2_az,"
+        "joy2_alpha_x,joy2_alpha_y,joy2_alpha_z\n";
     int count = fputs(header, logger->file);
     if (count < 0) {
         logger->error_code = errno ? errno : EIO;
@@ -135,7 +138,9 @@ void logger_sample(DiagnosticLogger *logger, const DiagnosticSample *s) {
         "%d,0x%08X,%zu,%llu,%d,"
         "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
         "%d,%d,0x%08X,0x%08X,0x%08X,0x%08X,0x%08X,"
-        "%zu,%llu,%d,%.6f,%.6f,%.6f,%d,%d,%ld,%ld\n",
+        "%zu,%llu,%d,%.6f,%.6f,%.6f,%d,%d,%ld,%ld,"
+        "%.6f,%.6f,%.6f,%d,%u,%u,0x%08X,%zu,%llu,%d,"
+        "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
         (unsigned long long)logger_elapsed_ms(logger),
         s->phase, s->controller_id, s->controller_style, s->joy_index,
         s->joy_active ? 1 : 0, s->joy_error, s->joy_count,
@@ -149,7 +154,14 @@ void logger_sample(DiagnosticLogger *logger, const DiagnosticSample *s) {
         s->fused_updated ? 1 : 0,
         s->fused.unk_x18[3], s->fused.unk_x18[4], s->fused.unk_x18[5],
         s->rest_valid ? 1 : 0, s->at_rest ? 1 : 0,
-        (long)s->stick_x, (long)s->stick_y);
+        (long)s->stick_x, (long)s->stick_y,
+        s->joy_ang_accel[0], s->joy_ang_accel[1], s->joy_ang_accel[2],
+        s->joy2_active ? 1 : 0, s->joy2_id, s->joy2_style, s->joy2_error,
+        s->joy2_count, (unsigned long long)s->joy2.sampling_number,
+        s->joy2_updated ? 1 : 0,
+        s->joy2.angular_velocity.x, s->joy2.angular_velocity.y, s->joy2.angular_velocity.z,
+        s->joy2.acceleration.x, s->joy2.acceleration.y, s->joy2.acceleration.z,
+        s->joy2_ang_accel[0], s->joy2_ang_accel[1], s->joy2_ang_accel[2]);
     if (!write_ok(logger, n)) return;
     logger->rows++;
     flush_if_needed(logger, false);
