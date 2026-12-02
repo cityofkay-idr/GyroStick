@@ -118,37 +118,48 @@ public:
 
         slider(list,"Гироскоп X","GX",(cfg.sense_x-1000)/49950,
                [](u8 i){write_field(cfg.sense_x,1000+i*49950);},
-               [](u8 i){return std::to_string(1000+i*49950)+"";});
+               [](u8 i){return std::to_string(1000+i*49950)+"";},
+               std::to_string(cfg.sense_x));
         slider(list,"Гироскоп Y","GY",(cfg.sense_y-1000)/49950,
                [](u8 i){write_field(cfg.sense_y,1000+i*49950);},
-               [](u8 i){return std::to_string(1000+i*49950)+"";});
+               [](u8 i){return std::to_string(1000+i*49950)+"";},
+               std::to_string(cfg.sense_y));
         slider(list,"Ускорение поворота","FT",cfg.gyro_speed_curve_pct/15,
                [](u8 i){write_field(cfg.gyro_speed_curve_pct,i*15);},
-               [](u8 i){return std::to_string(i*15)+"%";});
+               [](u8 i){return std::to_string(i*15)+"%";},
+               std::to_string(cfg.gyro_speed_curve_pct)+"%");
         slider(list,"Мёртвая зона","DZ",gyro_deadzone_index(cfg.deadzone_mrad),
                [](u8 i){write_field(cfg.deadzone_mrad,gyro_deadzone_steps[i]);},
-               [](u8 i){return std::to_string(gyro_deadzone_steps[i])+" мрад/с";});
+               [](u8 i){return std::to_string(gyro_deadzone_steps[i])+" мрад/с";},
+               std::to_string(cfg.deadzone_mrad)+" мрад/с");
         slider(list,"Порог игры","AD",cfg.anti_deadzone/800,
                [](u8 i){write_field(cfg.anti_deadzone,i*800);},
-               [](u8 i){return std::to_string(i*800);});
+               [](u8 i){return std::to_string(i*800);},
+               std::to_string(cfg.anti_deadzone));
         slider(list,"Сглаживание","SM",cfg.smoothing_ms/10,
                [](u8 i){write_field(cfg.smoothing_ms,i*10);},
-               [](u8 i){return std::to_string(i*10)+" мс";});
+               [](u8 i){return std::to_string(i*10)+" мс";},
+               std::to_string(cfg.smoothing_ms)+" мс");
         slider(list,"Задержка ввода","DL",cfg.delay_ms/5,
                [](u8 i){write_field(cfg.delay_ms,i*5);},
-               [](u8 i){return std::to_string(i*5)+" мс";});
+               [](u8 i){return std::to_string(i*5)+" мс";},
+               std::to_string(cfg.delay_ms)+" мс");
         slider(list,"Захват стика","ST",(cfg.stick_gate-300)/500,
                [](u8 i){write_field(cfg.stick_gate,300+i*500);},
-               [](u8 i){return std::to_string(300+i*500)+"";});
+               [](u8 i){return std::to_string(300+i*500)+"";},
+               std::to_string(cfg.stick_gate));
         slider(list,"Скорость стика","SP",(cfg.stick_gain_pct-50)/10,
                [](u8 i){write_field(cfg.stick_gain_pct,50+i*10);},
-               [](u8 i){return std::to_string(50+i*10)+"%";});
+               [](u8 i){return std::to_string(50+i*10)+"%";},
+               std::to_string(cfg.stick_gain_pct)+"%");
         slider(list,"Возврат гироскопа","RW",cfg.stick_release_ms/10,
                [](u8 i){write_field(cfg.stick_release_ms,i*10);},
-               [](u8 i){return std::to_string(i*10)+" мс";});
+               [](u8 i){return std::to_string(i*10)+" мс";},
+               std::to_string(cfg.stick_release_ms)+" мс");
         slider(list,"Ускорение рывка","AC",cfg.accel_boost/5,
                [](u8 i){write_field(cfg.accel_boost,i*5);},
-               [](u8 i){return std::to_string(i*5)+"%";});
+               [](u8 i){return std::to_string(i*5)+"%";},
+               std::to_string(cfg.accel_boost)+"%");
 
         list->addItem(new tsl::elm::CategoryHeader("БОКОВОЕ ДВИЖЕНИЕ"));
         auto *side=new tsl::elm::ToggleListItem("Боковое управление",cfg.lateral_on!=0);
@@ -170,13 +181,16 @@ public:
         list->addItem(invert_side);
         slider(list,"Скорость бокового","SA",cfg.lateral_gain/20000,
                [](u8 i){write_field(cfg.lateral_gain,i*20000);},
-               [](u8 i){return std::to_string(i*20000)+"";});
+               [](u8 i){return std::to_string(i*20000)+"";},
+               std::to_string(cfg.lateral_gain));
         slider(list,"Порог бокового","SD",cfg.lateral_deadzone_mg/20,
                [](u8 i){write_field(cfg.lateral_deadzone_mg,i*20);},
-               [](u8 i){return std::to_string(i*20)+" мг";});
+               [](u8 i){return std::to_string(i*20)+" мг";},
+               std::to_string(cfg.lateral_deadzone_mg)+" мг");
         slider(list,"Сглаж. бокового","SS",cfg.lateral_smoothing_ms/10,
                [](u8 i){write_field(cfg.lateral_smoothing_ms,i*10);},
-               [](u8 i){return std::to_string(i*10)+" мс";});
+               [](u8 i){return std::to_string(i*10)+" мс";},
+               std::to_string(cfg.lateral_smoothing_ms)+" мс");
         list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
         list->addItem(new tsl::elm::CategoryHeader("Tesla: L + вниз + R3"));
         auto *defaults=new tsl::elm::ListItem("Сброс настроек","A");
@@ -195,10 +209,11 @@ public:
     }
     void slider(tsl::elm::List *list,const std::string &title,const char icon[3],
                 u8 progress,std::function<void(u8)> callback,
-                std::function<std::string(u8)> number={}) {
+                std::function<std::string(u8)> number={},
+                const std::string &initial="") {
         const u8 actual=progress>20?20:progress;
         auto *label=new tsl::elm::CategoryHeader(title+
-                      (number?": "+number(actual):""));
+                      (number?": "+(initial.empty()?number(actual):initial):""));
         list->addItem(label);
         auto *bar=new tsl::elm::StepTrackBar(icon,21);
         bar->setProgress(actual);
