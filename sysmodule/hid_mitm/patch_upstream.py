@@ -79,12 +79,21 @@ extern "C" {
 }
 ''')
 
+# Motion-only helpers are retained from upstream for provenance, but the
+# stick-only experiment deliberately does not invoke them.
+replace("source/bridge.cpp",
+        "gyro::Lifo &motion_lifo() {",
+        "[[maybe_unused]] gyro::Lifo &motion_lifo() {")
+replace("source/bridge.cpp",
+        "bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {",
+        "[[maybe_unused]] bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {")
+
 replace("source/bridge.cpp",
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O''',
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O
 GyroStickSafety gs_safety{};
 bool gs_patch_enabled=false;
-constexpr s32 GS_PROBE_X=2800; // Small deliberate test offset, NOT gyro aiming yet.
+constexpr s32 GS_PROBE_X=6500; // Small deliberate test offset, NOT gyro aiming yet.
 constexpr u64 GS_SHOULDERS=HidNpadButton_L|HidNpadButton_R|
     HidNpadButton_ZL|HidNpadButton_ZR;
 constexpr u64 GS_ENABLE_COMBO=GS_SHOULDERS|HidNpadButton_Minus;
