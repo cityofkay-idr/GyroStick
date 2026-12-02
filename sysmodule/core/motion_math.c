@@ -121,6 +121,18 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     float vx=x*(float)config->sense_x*boost;
     float vy=y*(float)config->sense_y*boost;
     const float speed=hypotf(x,y);
+    // The gyro deadzone must be truly quiet, including immediately after
+    // a fast turn. Never allow an EMA tail to move the view at rest.
+    if(speed<=0.00001f) {
+        m->smoothed_x=0;
+        m->smoothed_y=0;
+        m->filtering=false;
+        m->last_calc_ms=now;
+        m->mode=3;
+        *ox=0;
+        *oy=0;
+        return true;
+    }
     if(speed>0.00001f) {
         const float ramp=clamp(speed/0.06f,0.0f,1.0f);
         vx+=(x/speed)*(float)config->anti_deadzone*ramp;
