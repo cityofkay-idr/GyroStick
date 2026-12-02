@@ -6,9 +6,7 @@ GsMotionMath gs_math{};
 bool gs_active=false;
 bool gs_combo_was_down=false;
 bool gs_patch_enabled=false;
-bool gs_expired=false;
 s32 gs_delta_x=0, gs_delta_y=0;
-u64 gs_session_start_ms=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
@@ -31,7 +29,7 @@ void gs_load_settings(u64 now_ms) {
         gs_cfg=input;
         // Never auto-enable gyro when a new boot encounters old saved settings.
         // Hotkey or an explicit overlay save must enable during this session.
-        gs_active=!gs_expired && !first_load && input.active;
+        gs_active=!first_load && input.active;
         gs_math_reset(&gs_math);
     }
 }
@@ -41,11 +39,10 @@ void gs_write_status(u64 now_ms) {
     gs_status_written_ms=now_ms;
     GyroStickStatus s{};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
-    s.active=gs_active && !gs_expired;
+    s.active=gs_active;
     s.source_used=gs_source_used;
     s.fresh=gs_patch_enabled;
-    s.seconds_left=gs_expired?0:
-        (u32)((600000ULL-(now_ms-gs_session_start_ms))/1000ULL);
+    s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
     gs_seal_status(&s);
     mkdir("sdmc:/config/gyrostick",0777);
