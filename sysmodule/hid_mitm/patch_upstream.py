@@ -31,10 +31,10 @@ def replace_between(rel, begin, end, replacement):
 
 # Independent title identifier. Never reuse Console Gyro Bridge's ID.
 identifier = "0x4200000047595354" # "GYST"
-replace("bridge.json", "0x4200000000475952", identifier)
-# bridge.json repeats the program ID 3 times: update remaining exact occurrences.
 p = root / "bridge.json"
 rest = p.read_text()
+if rest.count("0x4200000000475952") != 3:
+    raise SystemExit("STOP: bridge.json: expected exactly 3 title IDs")
 p.write_text(rest.replace("0x4200000000475952", identifier))
 replace("bridge.json", '"name": "console-gyro"', '"name": "gyrostick-mitm"')
 replace("source/motion.hpp", "0x4200000000475952ULL", identifier + "ULL")
