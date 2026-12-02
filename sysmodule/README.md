@@ -45,16 +45,16 @@ the appropriate license and attribution must be included. The current
    sampling guards and coherent sequence numbers. Preserve all button and
    left-stick bytes; patch right-stick coordinates only in a *private
    process-owned view*, before publishing the copied sample.
-4. **Pending — first game test:** allow opt-in test signal per game,
+4. **Pending — first game test:** run the ten-pulse hotkey in a game,
    then add real gyro mapping with calibration and selectable Joy-Con/console
    sensor. Must implement a way to disable the module without a game running
-   and provide a recovery path for a broken system-module startup.
+   and retain an SD-card rollback path for a broken system-module startup.
 
 ## Safety boundaries
 
 - DO NOT write to the kernel's real HID shared memory.
-- DO NOT install `atmosphere/contents` components or auto-start flags as part
-  of compilation.
+- Build does not install anything onto the user's Switch. The artifact
+  includes a boot flag, so copying it to SD is an intentional opt-in action.
 - NEVER treat a successful C compile or unit test as proof that a MITM
   system module can boot safely on real firmware.
 - If the source is stale, absent, NaN, or disabled, preserve the original
@@ -62,8 +62,26 @@ the appropriate license and attribution must be included. The current
 - `sysmodule/core` is **not a deployable sysmodule**. The existing NRO in
   `source/` remains diagnostic-only.
 
-## First real HID MITM proof
+## First real HID MITM proof: ten-step test
 
-`hid_mitm/` builds a patched GPLv3-derived service from pinned Console Gyro Bridge sources. It targets actual `HidNpadCommonState.analog_stick_r` in private player-1 or handheld shared-memory samples. Current test output is a **fixed +6500 X** probe, not yet gyro-driven aiming. Injection is default OFF, requires a 1.5s physical-button enable chord, and has a latching emergency kill and 10-minute shutdown of the injection. One-shot authorization is consumed before hooking HID. The distributable build deliberately contains NO `boot2.flag`.
+`hid_mitm/` builds a GPLv3-derived MITM service from pinned Console Gyro
+Bridge sources. The game receives a private view of the original HID shared
+memory. Only `HidNpadCommonState.analog_stick_r.x` is temporarily adjusted
+in that view.
 
-**Do not install without reviewing `hid_mitm/README.md`.** Compile success and ASan/UBSan pass are not evidence of runtime compatibility with HOS 22.5.0 / Atmosphère 1.11.2. No shell or overlay is involved yet.
+**Current test: press ZL + ZR + X once in a game to generate exactly ten
++16000 X pulses (70ms on, 70ms neutral); release and press again to repeat.**
+Each series lasts 1.4 seconds. After the ten pulses, the native right stick
+is passed through. No persistent enable toggle, one-shot token or overlay.
+The 10-minute window starts with the first game's HID worker tick; at expiry
+injection stops until reboot. The resident HID proxy continues transparently.
+
+The build artifact includes an empty `boot2.flag` to make installation a
+single folder copy, and remains **unverified on actual HOS 22.5.0 /
+Atmosphère 1.11.2 hardware**. Any system-level HID MITM may fail in a way
+that a software timer cannot recover. For rollback, remove the module's
+`flags/boot2.flag` with independent SD-card access and reboot.
+
+See [`hid_mitm/README.md`](hid_mitm/README.md) for precise install, test
+and removal instructions. The actual gyro-to-stick code in `core/` exists
+but is not yet wired into this HID interception test.
