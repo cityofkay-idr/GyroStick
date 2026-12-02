@@ -58,7 +58,7 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
           grep -q 'GS_CONFIG_VERSION 4U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
-          grep -q 'Radial \*output\* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c || grep -q 'Radial \*output\* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -Fq 'Radial *output* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
