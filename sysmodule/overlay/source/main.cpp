@@ -65,7 +65,7 @@ public:
         read_cfg();
         have_status=read_status();
         if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Dual Control v0.6");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Motion Control v0.7");
         auto *list=new tsl::elm::List();
         list->addItem(new tsl::elm::CategoryHeader("Stick OR gyro: exclusive control"));
         state=new tsl::elm::ListItem("Running",have_status?(status.active?"ON":"OFF"):"No status");
@@ -102,10 +102,12 @@ public:
         inverty->setStateChangedListener([](bool v){cfg.invert_y=v;save_cfg();});
         list->addItem(inverty);
 
-        slider(list,"Sensitivity X","X ",(cfg.sense_x-1000)/4950,
-               [](u8 i){write_field(cfg.sense_x,1000+i*4950);});
-        slider(list,"Sensitivity Y","Y ",(cfg.sense_y-1000)/4950,
-               [](u8 i){write_field(cfg.sense_y,1000+i*4950);});
+        slider(list,"Gyro speed horizontal","GX",(cfg.sense_x-1000)/49950,
+               [](u8 i){write_field(cfg.sense_x,1000+i*49950);});
+        slider(list,"Gyro speed vertical","GY",(cfg.sense_y-1000)/49950,
+               [](u8 i){write_field(cfg.sense_y,1000+i*49950);});
+        slider(list,"Fast turn boost","FT",cfg.gyro_speed_curve_pct/15,
+               [](u8 i){write_field(cfg.gyro_speed_curve_pct,i*15);});
         slider(list,"Gyro deadzone","DZ",cfg.deadzone_mrad/15,
                [](u8 i){write_field(cfg.deadzone_mrad,i*15);});
         slider(list,"Game anti-deadzone","AD",cfg.anti_deadzone/400,
@@ -122,7 +124,33 @@ public:
                [](u8 i){write_field(cfg.stick_release_ms,i*10);});
         slider(list,"Angular accel boost","AC",cfg.accel_boost/5,
                [](u8 i){write_field(cfg.accel_boost,i*5);});
-        list->addItem(new tsl::elm::CategoryHeader("Controls: ZL+ZR+X toggles in-game"));
+
+        list->addItem(new tsl::elm::CategoryHeader("SIDEWAYS MOVE (accelerometer)"));
+        auto *side=new tsl::elm::ToggleListItem("Sideways movement",cfg.lateral_on!=0);
+        side->setStateChangedListener([](bool v){cfg.lateral_on=v;save_cfg();});
+        list->addItem(side);
+        auto *axis=new tsl::elm::ListItem("Sideways sensor axis",
+            cfg.lateral_axis==0?"X":cfg.lateral_axis==1?"Y":"Z");
+        axis->setClickListener([axis](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            cfg.lateral_axis=(cfg.lateral_axis+1)%3;
+            axis->setValue(cfg.lateral_axis==0?"X":cfg.lateral_axis==1?"Y":"Z");
+            save_cfg();return true;
+        });
+        list->addItem(axis);
+        auto *invert_side=new tsl::elm::ToggleListItem("Invert sideways",cfg.lateral_invert!=0);
+        invert_side->setStateChangedListener([](bool v){
+            cfg.lateral_invert=v;save_cfg();
+        });
+        list->addItem(invert_side);
+        slider(list,"Sideways acceleration speed","SA",cfg.lateral_gain/20000,
+               [](u8 i){write_field(cfg.lateral_gain,i*20000);});
+        slider(list,"Sideways deadzone (mg)","SD",cfg.lateral_deadzone_mg/20,
+               [](u8 i){write_field(cfg.lateral_deadzone_mg,i*20);});
+        slider(list,"Sideways smoothing (ms)","SS",cfg.lateral_smoothing_ms/10,
+               [](u8 i){write_field(cfg.lateral_smoothing_ms,i*10);});
+        list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: gyro ON/OFF"));
+        list->addItem(new tsl::elm::CategoryHeader("Tesla: L + Down + R3 (opens overlay menu)"));
         auto *defaults=new tsl::elm::ListItem("Reset to defaults","A");
         defaults->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
