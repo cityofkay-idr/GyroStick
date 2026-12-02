@@ -2,10 +2,6 @@ void HidSharedMemoryEntry::Tick() {
     const auto *real=static_cast<const HidSharedMemory *>(shmemGetAddr(&real_));
     if(!real)return;
     const u64 now=now_ns()/1000000ULL;
-    if(!gs_session_start_ms) gs_session_start_ms=now;
-    if(now<gs_session_start_ms || now-gs_session_start_ms>=600000ULL) {
-        gs_expired=true;gs_active=false;
-    }
     if(gs_owner_pid!=pid_) {
         gs_owner_pid=pid_;
         gs_math_reset(&gs_math);
@@ -17,7 +13,7 @@ void HidSharedMemoryEntry::Tick() {
     // The same ZL+ZR+X chord toggles fine-aiming on/off.
     const u64 physical_buttons=gs_real_buttons(real);
     const bool combo=(physical_buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
-    if(combo && !gs_combo_was_down && !gs_expired) {
+    if(combo && !gs_combo_was_down) {
         gs_active=!gs_active;
         gs_math_reset(&gs_math);
     }
@@ -68,7 +64,7 @@ void HidSharedMemoryEntry::Tick() {
         native_last_sample_=0;
         native_last_ms_=0;
     }
-    if(gs_active && !gs_expired && gs_cfg.source!=2 && motion_ring &&
+    if(gs_active && gs_cfg.source!=2 && motion_ring &&
        !native_started_ && (!native_attempt_ms_ || now-native_attempt_ms_>=1000)) {
         native_attempt_ms_=now;
         command.handle=desired;
@@ -80,7 +76,7 @@ void HidSharedMemoryEntry::Tick() {
             native_last_ms_=0;
         }
     }
-    if(gs_active && !gs_expired && gs_cfg.source!=2 && motion_ring) {
+    if(gs_active && gs_cfg.source!=2 && motion_ring) {
         HidSixAxisSensorState motion{};
         if(read_latest(*motion_ring,motion)) {
             if(motion.sampling_number != native_last_sample_) {
@@ -109,7 +105,7 @@ void HidSharedMemoryEntry::Tick() {
     // Proven SevenSix registration path from the original Console Gyro Bridge.
     // In Auto mode it provides tablet motion when a controller's motion ring
     // is absent (e.g. titles that do not activate their own SixAxis).
-    if(gs_active && !gs_expired &&
+    if(gs_active &&
        (gs_cfg.source==2 || (gs_cfg.source==0 && !have_gyro))) {
         if(!started_ && !game_registered_ && !sensor_poisoned) StartSensor();
         gyro::Input input{};
@@ -149,7 +145,7 @@ void HidSharedMemoryEntry::Tick() {
     int adjusted_x=native_x,adjusted_y=native_y;
     const bool was_patched=gs_patch_enabled;
     bool fresh=false;
-    if(gs_active && !gs_expired && have_pad) {
+    if(gs_active && have_pad) {
         fresh=gs_math_apply(&gs_math,&gs_cfg,now,native_x,native_y,
                             &adjusted_x,&adjusted_y);
     }
@@ -158,7 +154,7 @@ void HidSharedMemoryEntry::Tick() {
     gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);
     if(!fresh)gs_source_used=0;
     // Rebuild ring on enable/disable; publish original right-stick value after
-    // sensor loss, idle/deadzone, toggling off or 10-minute timeout.
+    // sensor loss, idle/deadzone, toggling off (no test countdown).
     mirror_view(real,false,gs_patch_enabled,gs_patch_enabled!=was_patched);
     gs_last_status_counter++;
     gs_write_status(now);
