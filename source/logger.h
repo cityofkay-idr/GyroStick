@@ -27,6 +27,14 @@ typedef struct {
     size_t joy_count;
     HidSixAxisSensorState joy;
     bool joy_updated;
+    float joy_ang_accel[3];
+    // Second physical controller / Joy-Con sensor, if available.
+    bool joy2_active;
+    u32 joy2_id, joy2_style, joy2_error;
+    size_t joy2_count;
+    HidSixAxisSensorState joy2;
+    bool joy2_updated;
+    float joy2_ang_accel[3];
 
     bool console_initialized;
     bool console_started;
