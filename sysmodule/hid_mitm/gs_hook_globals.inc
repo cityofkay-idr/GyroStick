@@ -1,5 +1,6 @@
 // GyroStick MITM game-view controller / settings state.
 // Included into upstream source/bridge.cpp inside its anonymous namespace.
+constexpr u64 GS_TRIGGER_COMBO=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_X;
 GyroStickSettings gs_cfg=gs_default_settings();
 GsMotionMath gs_math{};
 bool gs_active=false;
