@@ -109,6 +109,22 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,701010,0,0,&x,&y));
     assert(x==6000);
 
-    puts("PASS: exclusive gyro/stick, immediate release, hysteresis, separate gains, deadzones, optional delay, stale input, no time limit");
+    // Deadzone must immediately stop output even with an active EMA filter.
+    gs_math_reset(&m);
+    cfg.smoothing_ms=40;
+    cfg.deadzone_mrad=50;
+    seal(&cfg);
+    gyro.timestamp_ms=800000;
+    gyro.wy=0.3f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,800000,0,0,&x,&y));
+    assert(x>0);
+    gyro.timestamp_ms=800010;
+    gyro.wy=0.01f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,800010,0,0,&x,&y));
+    assert(m.mode==3 && x==0 && y==0); // no smoothing tail
+
+    puts("PASS: exclusive stick/gyro, immediate return, speed independence, hysteresis, deadzones, delay, no timer");
     return 0;
 }
