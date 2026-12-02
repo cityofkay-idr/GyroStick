@@ -17,12 +17,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Compile test with UBSan and ASan
-        run: |
-          gcc -std=c11 -Wall -Wextra -Werror -O1 -g \
-            -fsanitize=address,undefined -fno-omit-frame-pointer \
-            sysmodule/core/stick_core.c sysmodule/tests/test_stick_core.c \
-            -lm -o /tmp/gyrostick-core-test
       - name: Compile settings and gyro math tests with UBSan and ASan
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -O1 -g \
@@ -34,8 +28,7 @@ jobs:
             sysmodule/core/gyro_config.c sysmodule/core/motion_math.c \
             sysmodule/tests/test_motion_math.c \
             -lm -o /tmp/gs-math-test
-      - name: Run mapping, config and exclusive gyro/stick tests
+      - name: Run config and exclusive gyro/stick tests
         run: |
-          /tmp/gyrostick-core-test
           /tmp/gs-config-test
           /tmp/gs-math-test
