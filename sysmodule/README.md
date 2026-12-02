@@ -45,7 +45,7 @@ the appropriate license and attribution must be included. The current
    sampling guards and coherent sequence numbers. Preserve all button and
    left-stick bytes; patch right-stick coordinates only in a *private
    process-owned view*, before publishing the copied sample.
-4. **Pending — first game test:** run the ten-pulse hotkey in a game,
+4. **Pending — first live aiming test:** confirm the real motion source and axis orientation in a game,
    then add real gyro mapping with calibration and selectable Joy-Con/console
    sensor. Must implement a way to disable the module without a game running
    and retain an SD-card rollback path for a broken system-module startup.
@@ -62,26 +62,22 @@ the appropriate license and attribution must be included. The current
 - `sysmodule/core` is **not a deployable sysmodule**. The existing NRO in
   `source/` remains diagnostic-only.
 
-## First real HID MITM proof: ten-step test
+## Integrated gyro aiming (v0.5 test)
 
-`hid_mitm/` builds a GPLv3-derived MITM service from pinned Console Gyro
-Bridge sources. The game receives a private view of the original HID shared
-memory. Only `HidNpadCommonState.analog_stick_r.x` is temporarily adjusted
-in that view.
+The native right-hand controller SixAxis and console SevenSix fallback are
+wired to the game-only right-stick samples in the HID MITM.
 
-**Current test: press ZL + ZR + X once in a game to generate exactly ten
-+16000 X pulses (70ms on, 70ms neutral); release and press again to repeat.**
-Each series lasts 1.4 seconds. After the ten pulses, the native right stick
-is passed through. No persistent enable toggle, one-shot token or overlay.
-The 10-minute window starts with the first game's HID worker tick; at expiry
-injection stops until reboot. The resident HID proxy continues transparently.
+- `ZL+ZR+X` toggles gyro assistance without opening the Tesla overlay.
+- Physical right stick always takes priority for larger turns; gyro is additive
+  for fine aiming.
+- Tesla `GyroStick.ovl` offers X/Y sensitivity, inverted axes, deadzone,
+  game anti-deadzone, smoothing, configurable input delay, angular-acceleration
+  boost, physical stick priority gate and sensor selection.
+- A versioned validated config file is reloaded while playing.
+- The 10-minute test-mode cutoff remains active, with input passthrough
+  afterward; it is **not** an independent hardware watchdog.
 
-The build artifact includes an empty `boot2.flag` to make installation a
-single folder copy, and remains **unverified on actual HOS 22.5.0 /
-Atmosphère 1.11.2 hardware**. Any system-level HID MITM may fail in a way
-that a software timer cannot recover. For rollback, remove the module's
-`flags/boot2.flag` with independent SD-card access and reboot.
-
-See [`hid_mitm/README.md`](hid_mitm/README.md) for precise install, test
-and removal instructions. The actual gyro-to-stick code in `core/` exists
-but is not yet wired into this HID interception test.
+The experimental build compiles in GitHub Actions, but the *new gyro-enabled
+runtime* still requires first hardware verification on the user's HOS
+22.5.0 / Atmosphère 1.11.2 system. Details and rollback are in
+[`hid_mitm/README.md`](hid_mitm/README.md).
