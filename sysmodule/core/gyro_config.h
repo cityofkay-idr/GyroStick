@@ -1,0 +1,47 @@
+#ifndef GYROSTICK_CONFIG_H
+#define GYROSTICK_CONFIG_H
+#include <stdint.h>
+#include <stdbool.h>
+
+#define GS_CONFIG_MAGIC UINT32_C(0x47595335)
+#define GS_CONFIG_VERSION 1U
+#define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
+#define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
+#define GS_SETTINGS_FIELDS 16U
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t bytes;
+    uint32_t generation;
+    uint32_t active;            // applied when overlay saves, hotkey toggles at runtime
+    uint32_t source;            // 0=auto; 1=Joy-Con/handheld, 2=console SevenSix
+    uint32_t sense_x;           // stick units per 1rad/s, 100..24000
+    uint32_t sense_y;
+    uint32_t deadzone_mrad;     // 0..300 milliradians/s
+    uint32_t smoothing_ms;      // EMA time constant, 0..200ms
+    uint32_t delay_ms;          // input delay, 0..100ms
+    uint32_t stick_gate;        // physical stick magnitude at which gyro suppressed
+    uint32_t accel_boost;       // percentage boost from angular acceleration (0..100)
+    uint32_t invert_x;
+    uint32_t invert_y;
+    uint32_t checksum;         // FNV1a over all previous bytes
+} GyroStickSettings;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t active;
+    uint32_t source_used;        // 0=none, 1=Joy-Con, 2=SevenSix
+    uint32_t fresh;
+    uint32_t seconds_left;      // 10-minute test
+    uint32_t sample_counter;
+    uint32_t checksum;
+} GyroStickStatus;
+
+GyroStickSettings gs_default_settings(void);
+void gs_seal_settings(GyroStickSettings *);
+bool gs_validate_settings(const GyroStickSettings *);
+void gs_seal_status(GyroStickStatus *);
+bool gs_validate_status(const GyroStickStatus *);
+#endif
