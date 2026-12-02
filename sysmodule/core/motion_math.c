@@ -19,29 +19,46 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     m->samples[m->next]=*v;
     m->next=(m->next+1)%GS_MOTION_BUFFER;
     if(m->count<GS_MOTION_BUFFER)m->count++;
-    // Estimate gravity continuously, even while the physical stick owns input.
-    // Slow low-pass cancels a stationary gravity vector. This DOES NOT track
-    // absolute lateral position; sideways acceleration is only a gesture.
+    // Integrate gyro orientation to predict how gravity rotates in sensor
+    // coordinates. Then slowly correct from accelerometer; this separates
+    // sideways acceleration from deliberate console tilt much better than
+    // a simple accelerometer low-pass (which would mistake turns for strafes).
+    // Does not reconstruct true sideways displacement.
     const float acc[3]={v->ax,v->ay,v->az};
     const float magnitude=sqrtf(acc[0]*acc[0]+acc[1]*acc[1]+acc[2]*acc[2]);
     if(magnitude>0.15f && magnitude<40.0f) {
-        if(!m->gravity_valid) {
+        if(!m->gravity_valid || !prev_ms ||
+           v->timestamp_ms-prev_ms>250) {
             memcpy(m->gravity_ref,acc,sizeof(acc));
             m->gravity_norm=magnitude;
             m->gravity_valid=true;
         } else {
-            const uint64_t dt=v->timestamp_ms>prev_ms ?
-                v->timestamp_ms-prev_ms : 0;
-            const float step=clamp((float)dt/800.0f,0.0f,0.18f);
+            const float delta=(float)(v->timestamp_ms-prev_ms)/1000.0f;
+            const int steps=(int)ceilf(delta/0.02f);
+            const float subdt=delta/(float)(steps>0?steps:1);
+            for(int n=0;n<steps;n++) {
+                const float gx=m->gravity_ref[0],gy=m->gravity_ref[1],
+                            gz=m->gravity_ref[2];
+                // Reference vector in the device coordinate frame: dg=-w x g.
+                m->gravity_ref[0]=gx-subdt*(v->wy*gz-v->wz*gy);
+                m->gravity_ref[1]=gy-subdt*(v->wz*gx-v->wx*gz);
+                m->gravity_ref[2]=gz-subdt*(v->wx*gy-v->wy*gx);
+            }
+            const float correction=clamp(delta/1.8f,0.0f,0.12f);
             for(unsigned i=0;i<3;i++)
-                m->gravity_ref[i]+=(acc[i]-m->gravity_ref[i])*step;
-            const float estimate=sqrtf(
+                m->gravity_ref[i]+=(acc[i]-m->gravity_ref[i])*correction;
+            // Keep the reference at ~1g, not at the transient impact norm.
+            const float norm=sqrtf(
                 m->gravity_ref[0]*m->gravity_ref[0]+
                 m->gravity_ref[1]*m->gravity_ref[1]+
                 m->gravity_ref[2]*m->gravity_ref[2]);
-            // Clamped baseline scale reduces sensitivity to brief jolts.
-            m->gravity_norm=clamp(estimate,m->gravity_norm*0.8f,
-                                           m->gravity_norm*1.2f);
+            if(norm>0.15f) {
+                const float factor=m->gravity_norm/norm;
+                for(unsigned i=0;i<3;i++)
+                    m->gravity_ref[i]*=factor;
+            }
+            const float gravity_alpha=clamp(delta/3.0f,0.0f,0.03f);
+            m->gravity_norm+=(magnitude-m->gravity_norm)*gravity_alpha;
         }
     }
     m->latest_ms=v->timestamp_ms;
