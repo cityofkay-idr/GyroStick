@@ -23,5 +23,13 @@ jobs:
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             sysmodule/core/stick_core.c sysmodule/tests/test_stick_core.c \
             -lm -o /tmp/gyrostick-core-test
+      - name: Compile safety tests with UBSan and ASan
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -g \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            sysmodule/core/safety.c sysmodule/tests/test_safety.c \
+            -o /tmp/gyrostick-safety-test
       - name: Run safety tests
-        run: /tmp/gyrostick-core-test
+        run: |
+          /tmp/gyrostick-core-test
+          /tmp/gyrostick-safety-test
