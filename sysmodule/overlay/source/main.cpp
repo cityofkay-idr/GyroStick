@@ -63,6 +63,7 @@ public:
     virtual tsl::elm::Element *createUI() override {
         read_cfg();
         have_status=read_status();
+        if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
         auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Fine Aim v0.5");
         auto *list=new tsl::elm::List();
         list->addItem(new tsl::elm::CategoryHeader("Gyro + physical right stick"));
