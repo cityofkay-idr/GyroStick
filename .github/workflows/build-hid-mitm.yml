@@ -1,12 +1,12 @@
-name: Build GyroStick ten-pulse HID MITM
+name: Build GyroStick gyro aiming + Tesla overlay
 
 on:
   push:
     branches: [main]
     paths:
       - "sysmodule/hid_mitm/**"
-      - "sysmodule/core/pulse.h"
-      - "sysmodule/core/pulse.c"
+      - "sysmodule/core/**"
+      - "sysmodule/overlay/**"
       - ".github/workflows/build-hid-mitm.yml"
   workflow_dispatch:
 
@@ -45,21 +45,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build pinned GPL upstream with verified local patch
         run: bash sysmodule/hid_mitm/build_experimental.sh
-      - name: Check staging safety
+      - name: Build Tesla settings overlay
+        run: bash sysmodule/overlay/build.sh
+      - name: Check integration package
         run: |
           test -s sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/exefs.nsp
           test -f sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/flags/boot2.flag
           test ! -s sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/flags/boot2.flag
-          grep -q gyrostick_pulse_tick sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          ! grep -q 'arm-once' sysmodule/hid_mitm/out/package/source/source/runtime.cpp
-          grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_PULSE_COUNT 10' sysmodule/hid_mitm/out/package/source/source/gyrostick_pulse.h
+          grep -q gs_math_apply sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
+          test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
+          grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
+          grep -q 'gs_load_settings' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'transform_state' sysmodule/hid_mitm/out/package/source/source/ring.cpp
           grep -q 'GNU GENERAL PUBLIC LICENSE' sysmodule/hid_mitm/out/package/LICENSE
-      - name: Upload ten-pulse module and GPL source
+      - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-HID-MITM-10-PULSE-TEST
+          name: GYROSTICK-GYRO-AIM-TESLA-TEST
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
