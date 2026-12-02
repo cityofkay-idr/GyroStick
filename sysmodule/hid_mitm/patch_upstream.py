@@ -39,8 +39,7 @@ p.write_text(rest.replace("0x4200000000475952", identifier))
 replace("bridge.json", '"name": "console-gyro"', '"name": "gyrostick-mitm"')
 replace("source/motion.hpp", "0x4200000000475952ULL", identifier + "ULL")
 
-# Boot only when Atmosphère's module flag is installed.
-# No config files or one-shot authorization.
+# Keep SD mounted to apply Tesla overlay changes without restarting a game.
 replace("source/runtime.cpp", "#include <sys/stat.h>", "")
 replace("source/runtime.cpp",
 """    struct stat st{};
@@ -48,9 +47,7 @@ replace("source/runtime.cpp",
     fsdevUnmountAll();
     fsExit();
     if(!disabled && R_SUCCEEDED(syscon::hid::mitm::Initialize()))""",
-"""    fsdevUnmountAll();
-    fsExit();
-    if(R_SUCCEEDED(syscon::hid::mitm::Initialize()))""")
+"""    if(R_SUCCEEDED(syscon::hid::mitm::Initialize()))""")
 
 # Publish modified scratch records with original atomic guard semantics.
 replace("source/ring.hpp",
@@ -71,8 +68,11 @@ replace("source/ring.cpp",
 
 replace("source/bridge.cpp", '#include "ring.hpp"',
 '''#include "ring.hpp"
+#include <cstdio>
+#include <sys/stat.h>
 extern "C" {
-#include "gyrostick_pulse.h"
+#include "gyrostick_config.h"
+#include "gyrostick_motion_math.h"
 }
 ''')
 
@@ -84,19 +84,7 @@ replace("source/bridge.cpp",
 replace("source/bridge.cpp",
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O''',
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O
-GyroStickPulse gs_pulse{};
-bool gs_patch_enabled=false;
-constexpr s32 GS_PROBE_X=16000; // 49% of full stick scale, finite impulses.
-constexpr u64 GS_TRIGGER_COMBO=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_X;
-static s32 gs_clamp(s64 x) {
-    return static_cast<s32>(x>32767?32767:x<(-32767)?(-32767):x);
-}
-void gs_patch_state(void *state,void *) {
-    auto *pad=static_cast<HidNpadCommonState *>(state);
-    if(!(pad->attributes&HidNpadAttribute_IsConnected)) return;
-    pad->analog_stick_r.x=gs_clamp(static_cast<s64>(pad->analog_stick_r.x)+GS_PROBE_X);
-    // No changes to buttons, left stick, Y, attributes or sampling number.
-}
+#include "gs_hook_globals.inc"
 bool gs_target_ring(size_t offset) {
     constexpr size_t base=offsetof(HidSharedMemory,npad);
     constexpr size_t stride=sizeof(HidNpadSharedMemoryEntry);
@@ -166,30 +154,50 @@ replace_between("source/bridge.cpp",
 replace_between("source/bridge.cpp",
 "void HidSharedMemoryEntry::Tick() {",
 "HidSharedMemoryManager &HidSharedMemoryManager::GetHidSharedMemoryManager()",
-'''void HidSharedMemoryEntry::Tick() {
-    const auto *real=static_cast<const HidSharedMemory *>(shmemGetAddr(&real_));
-    const u64 now=now_ns()/1000000ULL;
-    const u64 raw=gs_real_buttons(real);
-    const bool previous=gs_patch_enabled;
-    gyrostick_pulse_tick(&gs_pulse,now,
-        (raw&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO);
-    gs_patch_enabled=gyrostick_pulse_on(&gs_pulse,now);
-    // Between the finite impulses and on expiry, republish ORIGINAL state.
-    // Never terminate active game HID sessions from this timed test.
-    mirror_view(real,false,gs_patch_enabled,previous!=gs_patch_enabled);
-}''')
+'''#include "gs_hook_tick.inc"''')
 
-# Include original safety source and header under upstream's source/ folder.
+replace("source/SwitchMITMManager.h",
+'''    u64 aruid_,pid_;''',
+'''    u64 aruid_,pid_;
+    bool native_started_=false;
+    u32 native_handle_=0;
+    u64 native_attempt_ms_=0,native_last_ms_=0,native_last_sample_=0;
+    u64 last_fused_sample_=0;''')
+replace("source/bridge.cpp",
+'''    StopSensor();
+    close_memory(real_);''',
+'''    if(native_started_) {
+        struct {u32 handle;u32 pad;u64 aruid;} cmd{native_handle_,0,aruid_};
+        SensorCommand(67,&cmd,sizeof(cmd));
+        native_started_=false;
+    }
+    StopSensor();
+    close_memory(real_);''')
+
+# Copy common C core and hook fragments to pinned GPL source directory.
 project=Path(__file__).resolve().parents[1]
-(root/"source"/"gyrostick_pulse.h").write_bytes((project/"core"/"pulse.h").read_bytes())
-(root/"source"/"gyrostick_pulse.c").write_text(
-    (project/"core"/"pulse.c").read_text().replace('#include "pulse.h"','#include "gyrostick_pulse.h"'))
+source=root/"source"
+for filename,relative in {
+    "gyrostick_config.h": "core/gyro_config.h",
+    "gyrostick_config.c": "core/gyro_config.c",
+    "gyrostick_motion_math.h": "core/motion_math.h",
+    "gyrostick_motion_math.c": "core/motion_math.c",
+    "gs_hook_globals.inc": "hid_mitm/gs_hook_globals.inc",
+    "gs_hook_tick.inc": "hid_mitm/gs_hook_tick.inc",
+}.items():
+    (source/filename).write_bytes((project/relative).read_bytes())
+p=source/"gyrostick_config.c"
+p.write_text(p.read_text().replace('"gyro_config.h"','"gyrostick_config.h"'))
+p=source/"gyrostick_motion_math.h"
+p.write_text(p.read_text().replace('"gyro_config.h"','"gyrostick_config.h"'))
+p=source/"gyrostick_motion_math.c"
+p.write_text(p.read_text().replace('"motion_math.h"','"gyrostick_motion_math.h"'))
 
 replace("build.sh",
 '''for name in sm_mitm mitm_bootstrap; do''',
-'''for name in sm_mitm mitm_bootstrap gyrostick_pulse; do''')
+'''for name in sm_mitm mitm_bootstrap gyrostick_config gyrostick_motion_math; do''')
 replace("build.sh",
 '''build/sm_mitm.o build/mitm_bootstrap.o -Wl,''',
-'''build/sm_mitm.o build/mitm_bootstrap.o build/gyrostick_pulse.o -Wl,''')
+'''build/sm_mitm.o build/mitm_bootstrap.o build/gyrostick_config.o build/gyrostick_motion_math.o -Wl,''')
 
-print("PATCHED: ten 70ms X pulses on ZL+ZR+X, edge-triggered repeat, 10-minute cap; original HID untouched")
+print("PATCHED: Joy-Con gyro plus SevenSix fallback, additive aiming and live Tesla settings")
