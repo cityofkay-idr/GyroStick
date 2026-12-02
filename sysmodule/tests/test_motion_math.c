@@ -14,6 +14,10 @@ int main(void) {
     cfg.smoothing_ms=0;
     cfg.anti_deadzone=0;
     cfg.deadzone_mrad=0;
+    cfg.sense_x=24000;
+    cfg.sense_y=24000;
+    cfg.gyro_speed_curve_pct=0;
+    cfg.lateral_on=0;
     cfg.stick_release_ms=0;
     seal(&cfg);
     assert(gs_math_push(&m,&gyro));
@@ -125,6 +129,92 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,800010,0,0,&x,&y));
     assert(m.mode==3 && x==0 && y==0); // no smoothing tail
 
-    puts("PASS: exclusive stick/gyro, immediate return, speed independence, hysteresis, deadzones, delay, no timer");
+    // Extra high sensitivity has a safe output ceiling at physical stick range.
+    gs_math_reset(&m);
+    cfg.smoothing_ms=0; cfg.deadzone_mrad=0;
+    cfg.gyro_speed_curve_pct=0;
+    cfg.lateral_on=0;
+    cfg.sense_x=1000000;
+    seal(&cfg);
+    gyro.timestamp_ms=900000;
+    gyro.wy=0.50f;
+    gyro.wx=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,900000,0,0,&x,&y));
+    assert(x==32767 && y==0);
+
+    // Nonlinear fast-turn gain makes turns quicker without touching stick speed.
+    gs_math_reset(&m);
+    cfg.sense_x=24000;
+    cfg.gyro_speed_curve_pct=200;
+    seal(&cfg);
+    gyro.timestamp_ms=910000;
+    gyro.wy=0.30f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,910000,0,0,&x,&y));
+    assert(x>7200 && x<32767); // base 7200, dynamic fast boost
+
+    // Sideways translation: acceleration changes with no angular rotation.
+    // Gravity baseline is automatically removed and normalized to g.
+    gs_math_reset(&m);
+    cfg.gyro_speed_curve_pct=0;
+    cfg.lateral_on=1;
+    cfg.lateral_axis=0;
+    cfg.lateral_invert=0;
+    cfg.lateral_gain=70000;
+    cfg.lateral_deadzone_mg=50;
+    cfg.lateral_smoothing_ms=0;
+    seal(&cfg);
+    GsMotion lateral={.timestamp_ms=1000000,.wx=0,.wy=0,.wz=0,
+                      .ax=0,.ay=0,.az=9.8f,.valid=true};
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1000000,0,0,&x,&y));
+    assert(x==0 && y==0);
+    lateral.timestamp_ms=1000010;
+    lateral.ax=1.96f; // 0.2g sideways push, no console rotation
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1000010,0,0,&x,&y));
+    assert(x>8000 && y==0);
+    const int lateral_x=x;
+    assert(gs_math_apply(&m,&cfg,1000010,12000,300,&x,&y));
+    assert(m.mode==1 && x==12000 && y==300); // physical stick ALWAYS wins
+    assert(gs_math_apply(&m,&cfg,1000010,0,0,&x,&y));
+    assert(m.mode==3 && x==lateral_x && y==0); // immediate handoff
+
+    // Inversion of lateral sense and deadzone independent of gyro deadzone.
+    cfg.lateral_invert=1;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,1000010,0,0,&x,&y));
+    assert(x<0 && y==0);
+    cfg.lateral_deadzone_mg=400;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,1000010,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // No accelerometer integration: settling back to gravity gives zero,
+    // and a constant position does not indefinitely rotate the camera.
+    cfg.lateral_deadzone_mg=50;
+    cfg.lateral_invert=0;
+    seal(&cfg);
+    lateral.timestamp_ms=1000020;
+    lateral.ax=0;
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1000020,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // Separately selectable axis for side movement in detached Joy-Con mode.
+    gs_math_reset(&m);
+    cfg.lateral_axis=1;
+    seal(&cfg);
+    lateral.timestamp_ms=1100000;
+    lateral.ay=0;
+    assert(gs_math_push(&m,&lateral));
+    lateral.timestamp_ms=1100010;
+    lateral.ay=1.96f;
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1100010,0,0,&x,&y));
+    assert(x>8000 && y==0);
+
+    puts("PASS: stick priority, 1M gyro range, fast turn curve, sideways accelerometer, deadzone, inversion and axes");
     return 0;
 }
