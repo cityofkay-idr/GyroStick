@@ -13,14 +13,14 @@ GyroStickSettings gs_default_settings(void) {
     // High-gain defaults compensate for titles with slow analog camera curves.
     s.sense_x=220000;s.sense_y=220000;
     s.gyro_speed_curve_pct=100;
-    s.lateral_on=1;
+    s.lateral_on=0;
     s.lateral_gain=70000;
     s.lateral_deadzone_mg=90;
     s.lateral_axis=0;
     s.lateral_invert=0;
     s.lateral_smoothing_ms=35;
-    s.deadzone_mrad=18;s.smoothing_ms=35;s.delay_ms=0;
-    s.anti_deadzone=1800;s.stick_gate=800;
+    s.deadzone_mrad=3;s.smoothing_ms=12;s.delay_ms=0;
+    s.anti_deadzone=4800;s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     gs_seal_settings(&s);
@@ -39,7 +39,7 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->lateral_deadzone_mg<=400 && s->lateral_axis<=2 &&
        s->lateral_invert<=1 && s->lateral_smoothing_ms<=200 &&
        s->deadzone_mrad<=300 && s->smoothing_ms<=200 && s->delay_ms<=100 &&
-       s->anti_deadzone<=8000 && s->stick_gate>=300 && s->stick_gate<=10300 &&
+       s->anti_deadzone<=16000 && s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 &&
