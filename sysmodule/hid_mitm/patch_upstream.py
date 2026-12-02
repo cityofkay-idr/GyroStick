@@ -39,21 +39,18 @@ p.write_text(rest.replace("0x4200000000475952", identifier))
 replace("bridge.json", '"name": "console-gyro"', '"name": "gyrostick-mitm"')
 replace("source/motion.hpp", "0x4200000000475952ULL", identifier + "ULL")
 
-# A one-shot arming file is *consumed before HID MITM installation*.
-# A forced restart does not re-enable the interceptor.
-replace("source/runtime.cpp", "#include <sys/stat.h>", "#include <sys/stat.h>\n#include <unistd.h>")
+# Boot only when Atmosphère's module flag is installed.
+# No config files or one-shot authorization.
+replace("source/runtime.cpp", "#include <sys/stat.h>", "")
 replace("source/runtime.cpp",
-"""    const bool disabled=stat("/config/console-gyro-bridge/disabled",&st)==0;
+"""    struct stat st{};
+    const bool disabled=stat("/config/console-gyro-bridge/disabled",&st)==0;
     fsdevUnmountAll();
     fsExit();
     if(!disabled && R_SUCCEEDED(syscon::hid::mitm::Initialize()))""",
-"""    const bool disabled=stat("/config/gyrostick/disabled",&st)==0;
-    const bool armed=!disabled &&
-        stat("/config/gyrostick/arm-once",&st)==0 &&
-        unlink("/config/gyrostick/arm-once")==0;
-    fsdevUnmountAll();
+"""    fsdevUnmountAll();
     fsExit();
-    if(armed && R_SUCCEEDED(syscon::hid::mitm::Initialize()))""")
+    if(R_SUCCEEDED(syscon::hid::mitm::Initialize()))""")
 
 # Publish modified scratch records with original atomic guard semantics.
 replace("source/ring.hpp",
@@ -75,7 +72,7 @@ replace("source/ring.cpp",
 replace("source/bridge.cpp", '#include "ring.hpp"',
 '''#include "ring.hpp"
 extern "C" {
-#include "gyrostick_safety.h"
+#include "gyrostick_pulse.h"
 }
 ''')
 
@@ -87,13 +84,10 @@ replace("source/bridge.cpp",
 replace("source/bridge.cpp",
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O''',
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O
-GyroStickSafety gs_safety{};
+GyroStickPulse gs_pulse{};
 bool gs_patch_enabled=false;
-constexpr s32 GS_PROBE_X=6500; // Small deliberate test offset, NOT gyro aiming yet.
-constexpr u64 GS_SHOULDERS=HidNpadButton_L|HidNpadButton_R|
-    HidNpadButton_ZL|HidNpadButton_ZR;
-constexpr u64 GS_ENABLE_COMBO=GS_SHOULDERS|HidNpadButton_Minus;
-constexpr u64 GS_KILL_COMBO=GS_SHOULDERS|HidNpadButton_Plus;
+constexpr s32 GS_PROBE_X=16000; // 49% of full stick scale, finite impulses.
+constexpr u64 GS_TRIGGER_COMBO=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_X;
 static s32 gs_clamp(s64 x) {
     return static_cast<s32>(x>32767?32767:x<(-32767)?(-32767):x);
 }
@@ -177,26 +171,25 @@ replace_between("source/bridge.cpp",
     const u64 now=now_ns()/1000000ULL;
     const u64 raw=gs_real_buttons(real);
     const bool previous=gs_patch_enabled;
-    gyrostick_safety_tick(&gs_safety,now,
-        (raw&GS_ENABLE_COMBO)==GS_ENABLE_COMBO,
-        (raw&GS_KILL_COMBO)==GS_KILL_COMBO);
-    gs_patch_enabled=gyrostick_safety_allowed(&gs_safety);
-    // On expiry/kill, republish ORIGINAL state into the game view. Do not
-    // terminate the existing game's HID session during an active game.
+    gyrostick_pulse_tick(&gs_pulse,now,
+        (raw&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO);
+    gs_patch_enabled=gyrostick_pulse_on(&gs_pulse,now);
+    // Between the finite impulses and on expiry, republish ORIGINAL state.
+    // Never terminate active game HID sessions from this timed test.
     mirror_view(real,false,gs_patch_enabled,previous!=gs_patch_enabled);
 }''')
 
 # Include original safety source and header under upstream's source/ folder.
 project=Path(__file__).resolve().parents[1]
-(root/"source"/"gyrostick_safety.h").write_bytes((project/"core"/"safety.h").read_bytes())
-(root/"source"/"gyrostick_safety.c").write_text(
-    (project/"core"/"safety.c").read_text().replace('#include "safety.h"','#include "gyrostick_safety.h"'))
+(root/"source"/"gyrostick_pulse.h").write_bytes((project/"core"/"pulse.h").read_bytes())
+(root/"source"/"gyrostick_pulse.c").write_text(
+    (project/"core"/"pulse.c").read_text().replace('#include "pulse.h"','#include "gyrostick_pulse.h"'))
 
 replace("build.sh",
 '''for name in sm_mitm mitm_bootstrap; do''',
-'''for name in sm_mitm mitm_bootstrap gyrostick_safety; do''')
+'''for name in sm_mitm mitm_bootstrap gyrostick_pulse; do''')
 replace("build.sh",
 '''build/sm_mitm.o build/mitm_bootstrap.o -Wl,''',
-'''build/sm_mitm.o build/mitm_bootstrap.o build/gyrostick_safety.o -Wl,''')
+'''build/sm_mitm.o build/mitm_bootstrap.o build/gyrostick_pulse.o -Wl,''')
 
-print("PATCHED: one-shot arm, physical kill combo, 10-min hard cap, private NPAD right-stick test injection")
+print("PATCHED: ten 70ms X pulses on ZL+ZR+X, edge-triggered repeat, 10-minute cap; original HID untouched")
