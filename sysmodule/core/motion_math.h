@@ -21,6 +21,11 @@ typedef struct {
     float previous_x,previous_y;
     uint64_t previous_sample_ms;
     bool filtering;
+    bool gravity_valid;
+    float gravity_ref[3];    // low-pass estimate, same units as sensor (G or m/s^2)
+    float gravity_norm;      // units of 1g, normalizes different HID sources
+    float lateral_filtered;  // camera X signal due to sideways translation
+    uint64_t lateral_last_calc_ms;
     bool stick_active;           // exclusive stick ownership
     uint64_t gyro_resume_at_ms;  // stick release debounce deadline
     uint32_t mode;               // 0=idle, 1=stick, 2=wait, 3=gyro
