@@ -13,7 +13,7 @@ GyroStickSettings gs_default_settings(void) {
     s.sense_x=24000;s.sense_y=24000;
     s.deadzone_mrad=18;s.smoothing_ms=35;s.delay_ms=0;
     s.anti_deadzone=1800;s.stick_gate=800;
-    s.stick_gain_pct=100;s.stick_release_ms=70;s.accel_boost=0;
+    s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     gs_seal_settings(&s);
     return s;
