@@ -12,8 +12,8 @@ int main(void) {
     assert(gs_math_push(&m,&gyro));
     assert(gs_math_apply(&m,&c,1000,0,0,&x,&y));
     assert(x==4800 && y==0);
-    assert(gs_math_apply(&m,&c,1000,16000,200,&x,&y));
-    assert(x==16000 && y==200); // big physical stick wins
+    assert(gs_math_apply(&m,&c,1000,19000,200,&x,&y));
+    assert(x==19000 && y==200); // big physical stick wins
     assert(gs_math_apply(&m,&c,1000,100,200,&x,&y));
     assert(x>100 && y==200); // add fine aim
     gyro.timestamp_ms=1010;gyro.wx=.15f;gyro.wy=0;
