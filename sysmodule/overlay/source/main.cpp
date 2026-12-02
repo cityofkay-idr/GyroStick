@@ -59,19 +59,24 @@ class GyroGui : public tsl::Gui {
 public:
     tsl::elm::ListItem *state=nullptr;
     tsl::elm::ListItem *feedback=nullptr;
+    tsl::elm::ListItem *control=nullptr;
     unsigned frames=0;
     virtual tsl::elm::Element *createUI() override {
         read_cfg();
         have_status=read_status();
         if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Fine Aim v0.5");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Dual Control v0.6");
         auto *list=new tsl::elm::List();
-        list->addItem(new tsl::elm::CategoryHeader("Gyro + physical right stick"));
+        list->addItem(new tsl::elm::CategoryHeader("Stick OR gyro: exclusive control"));
         state=new tsl::elm::ListItem("Running",have_status?(status.active?"ON":"OFF"):"No status");
         list->addItem(state);
         feedback=new tsl::elm::ListItem("Motion",have_status?
             source_string(status.source_used):"Waiting");
         list->addItem(feedback);
+        control=new tsl::elm::ListItem("Control mode",have_status?
+            (status.control_mode==1?"STICK":status.control_mode==2?"RELEASE":
+             status.control_mode==3?"GYRO":"IDLE"):"Waiting");
+        list->addItem(control);
 
         auto *enabled=new tsl::elm::ToggleListItem("Gyro assist",have_status?
             status.active!=0:cfg.active!=0);
@@ -109,8 +114,12 @@ public:
                [](u8 i){write_field(cfg.smoothing_ms,i*10);});
         slider(list,"Input delay (ms)","DL",cfg.delay_ms/5,
                [](u8 i){write_field(cfg.delay_ms,i*5);});
-        slider(list,"Physical stick priority","ST",cfg.stick_gate/1500,
-               [](u8 i){write_field(cfg.stick_gate,i*1500);});
+        slider(list,"Stick takeover threshold","ST",(cfg.stick_gate-300)/500,
+               [](u8 i){write_field(cfg.stick_gate,300+i*500);});
+        slider(list,"Physical stick speed %","SP",(cfg.stick_gain_pct-50)/10,
+               [](u8 i){write_field(cfg.stick_gain_pct,50+i*10);});
+        slider(list,"Stick release wait (ms)","RW",cfg.stick_release_ms/10,
+               [](u8 i){write_field(cfg.stick_release_ms,i*10);});
         slider(list,"Angular accel boost","AC",cfg.accel_boost/5,
                [](u8 i){write_field(cfg.accel_boost,i*5);});
         list->addItem(new tsl::elm::CategoryHeader("Controls: ZL+ZR+X toggles in-game"));
@@ -141,7 +150,11 @@ public:
         have_status=read_status();
         if(state)state->setValue(have_status?(status.active?"ON":"OFF"):"No status",!status.active);
         if(feedback)feedback->setValue(have_status?
-            (status.fresh?source_string(status.source_used):"No fresh motion"):"Offline");
+            (status.fresh?source_string(status.source_used):"No gyro output"):"Offline");
+        if(control)control->setValue(have_status?
+            (status.control_mode==1?"STICK":
+             status.control_mode==2?"RELEASE":
+             status.control_mode==3?"GYRO":"IDLE"):"Offline");
     }
 };
 
