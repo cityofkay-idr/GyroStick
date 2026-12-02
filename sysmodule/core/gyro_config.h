@@ -31,7 +31,7 @@ typedef struct {
     uint32_t deadzone_mrad;     // 0..300 milliradians/s
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
-    uint32_t anti_deadzone;    // 0..8000, compensates game right-stick threshold
+    uint32_t anti_deadzone;    // 0..16000, compensates game right-stick threshold
     uint32_t stick_gate;        // stick detection threshold (300..10300), gyro OFF above it
     uint32_t stick_gain_pct;    // independent physical stick speed (50..250 %)
     uint32_t stick_release_ms;  // optional release debounce (0=immediate; 0..200 ms)
