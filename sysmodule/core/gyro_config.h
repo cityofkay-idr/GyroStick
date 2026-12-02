@@ -2,6 +2,9 @@
 #define GYROSTICK_CONFIG_H
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
 #define GS_CONFIG_VERSION 1U
@@ -45,4 +48,7 @@ void gs_seal_settings(GyroStickSettings *);
 bool gs_validate_settings(const GyroStickSettings *);
 void gs_seal_status(GyroStickStatus *);
 bool gs_validate_status(const GyroStickStatus *);
+#ifdef __cplusplus
+}
+#endif
 #endif
