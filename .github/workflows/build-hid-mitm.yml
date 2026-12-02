@@ -61,6 +61,8 @@ jobs:
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
           grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           grep -q 'gs_load_settings' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
+          grep -Fq 'mkdir("sdmc:/config",0777)' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
+          grep -Fq 'mkdir("sdmc:/config/gyrostick",0777)' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'transform_state' sysmodule/hid_mitm/out/package/source/source/ring.cpp
           grep -q 'GNU GENERAL PUBLIC LICENSE' sysmodule/hid_mitm/out/package/LICENSE
       - name: Upload GyroStick module plus settings overlay and source
