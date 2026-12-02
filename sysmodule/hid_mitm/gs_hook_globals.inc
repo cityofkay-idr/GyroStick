@@ -24,9 +24,12 @@ void gs_load_settings(u64 now_ms) {
     fclose(f);
     if(!ok||!gs_validate_settings(&input))return;
     if(input.generation!=gs_loaded_generation) {
+        const bool first_load=gs_loaded_generation==0;
         gs_loaded_generation=input.generation;
         gs_cfg=input;
-        gs_active=!gs_expired && input.active;
+        // Never auto-enable gyro when a new boot encounters old saved settings.
+        // Hotkey or an explicit overlay save must enable during this session.
+        gs_active=!gs_expired && !first_load && input.active;
         gs_math_reset(&gs_math);
     }
 }
