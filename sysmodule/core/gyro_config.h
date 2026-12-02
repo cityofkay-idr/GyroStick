@@ -7,7 +7,7 @@
 #define GS_CONFIG_VERSION 1U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 16U
+#define GS_SETTINGS_FIELDS 17U
 
 typedef struct {
     uint32_t magic;
@@ -21,6 +21,7 @@ typedef struct {
     uint32_t deadzone_mrad;     // 0..300 milliradians/s
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
+    uint32_t anti_deadzone;    // 0..8000, compensates game right-stick threshold
     uint32_t stick_gate;        // physical stick magnitude at which gyro suppressed
     uint32_t accel_boost;       // percentage boost from angular acceleration (0..100)
     uint32_t invert_x;
