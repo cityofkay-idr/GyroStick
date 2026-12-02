@@ -15,9 +15,35 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
        !isfinite(v->wz)||!isfinite(v->ax)||!isfinite(v->ay)||!isfinite(v->az)||
        fabsf(v->wx)>40||fabsf(v->wy)>40||fabsf(v->wz)>40||
        (m->count && v->timestamp_ms<=m->latest_ms)) return false;
+    const uint64_t prev_ms=m->latest_ms;
     m->samples[m->next]=*v;
     m->next=(m->next+1)%GS_MOTION_BUFFER;
     if(m->count<GS_MOTION_BUFFER)m->count++;
+    // Estimate gravity continuously, even while the physical stick owns input.
+    // Slow low-pass cancels a stationary gravity vector. This DOES NOT track
+    // absolute lateral position; sideways acceleration is only a gesture.
+    const float acc[3]={v->ax,v->ay,v->az};
+    const float magnitude=sqrtf(acc[0]*acc[0]+acc[1]*acc[1]+acc[2]*acc[2]);
+    if(magnitude>0.15f && magnitude<40.0f) {
+        if(!m->gravity_valid) {
+            memcpy(m->gravity_ref,acc,sizeof(acc));
+            m->gravity_norm=magnitude;
+            m->gravity_valid=true;
+        } else {
+            const uint64_t dt=v->timestamp_ms>prev_ms ?
+                v->timestamp_ms-prev_ms : 0;
+            const float step=clamp((float)dt/800.0f,0.0f,0.18f);
+            for(unsigned i=0;i<3;i++)
+                m->gravity_ref[i]+=(acc[i]-m->gravity_ref[i])*step;
+            const float estimate=sqrtf(
+                m->gravity_ref[0]*m->gravity_ref[0]+
+                m->gravity_ref[1]*m->gravity_ref[1]+
+                m->gravity_ref[2]*m->gravity_ref[2]);
+            // Clamped baseline scale reduces sensitivity to brief jolts.
+            m->gravity_norm=clamp(estimate,m->gravity_norm*0.8f,
+                                           m->gravity_norm*1.2f);
+        }
+    }
     m->latest_ms=v->timestamp_ms;
     return true;
 }
@@ -59,6 +85,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->smoothed_x=m->smoothed_y=0;
             m->last_calc_ms=0;
             m->previous_sample_ms=0;
+            m->lateral_filtered=0;
+            m->lateral_last_calc_ms=0;
             const float gain=(float)config->stick_gain_pct/100.0f;
             *ox=clamp_stick((float)px*gain);
             *oy=clamp_stick((float)py*gain);
@@ -69,6 +97,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->filtering=false; // no stale velocity / EMA tail from before stick use
         m->last_calc_ms=0;
         m->previous_sample_ms=0;
+        m->lateral_filtered=0;
+        m->lateral_last_calc_ms=0;
     }
     // After the stick is released, only gyroscope commands the output.
     // Tiny stick noise below takeover threshold is intentionally ignored.
@@ -76,6 +106,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->mode=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
+        m->lateral_filtered=0;
         return false; // no gyro: keep native physical input as fail-safe
     }
     const uint64_t target=now>=config->delay_ms?now-config->delay_ms:0;
@@ -92,6 +123,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->mode=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
+        m->lateral_filtered=0;
         return false;
     }
     // Gyro rates in rad/s. Accelerometer is measured but not integrated
@@ -118,40 +150,76 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     m->previous_y=y;
     m->previous_sample_ms=sample->timestamp_ms;
 
+    // Higher rate -> progressively more gyro gain for fast camera turns.
+    // The output is clamped to real analog-stick bounds, not beyond them.
+    const float angular_speed=hypotf(sample->wx,sample->wy);
+    const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
+    boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
     float vx=x*(float)config->sense_x*boost;
     float vy=y*(float)config->sense_y*boost;
     const float speed=hypotf(x,y);
-    // The gyro deadzone must be truly quiet, including immediately after
-    // a fast turn. Never allow an EMA tail to move the view at rest.
+
+    // When hands are still, cut the gyro EMA tail immediately. Lateral
+    // acceleration remains independently available below.
     if(speed<=0.00001f) {
-        m->smoothed_x=0;
-        m->smoothed_y=0;
+        m->smoothed_x=m->smoothed_y=0;
         m->filtering=false;
-        m->last_calc_ms=now;
-        m->mode=3;
-        *ox=0;
-        *oy=0;
-        return true;
-    }
-    if(speed>0.00001f) {
+    } else {
         const float ramp=clamp(speed/0.06f,0.0f,1.0f);
         vx+=(x/speed)*(float)config->anti_deadzone*ramp;
         vy+=(y/speed)*(float)config->anti_deadzone*ramp;
-    }
-    if(!m->filtering || config->smoothing_ms==0) {
-        m->smoothed_x=vx; m->smoothed_y=vy;
-        m->filtering=true;
-    } else {
-        const uint64_t dt=now>=m->last_calc_ms?now-m->last_calc_ms:0;
-        const float a=clamp(1.0f-expf(-(float)dt/(float)config->smoothing_ms),
-                            0.0f,1.0f);
-        m->smoothed_x+=(vx-m->smoothed_x)*a;
-        m->smoothed_y+=(vy-m->smoothed_y)*a;
+        if(!m->filtering || config->smoothing_ms==0) {
+            m->smoothed_x=vx;
+            m->smoothed_y=vy;
+            m->filtering=true;
+        } else {
+            const uint64_t dt=now>=m->last_calc_ms?now-m->last_calc_ms:0;
+            const float a=clamp(1.0f-expf(-(float)dt/(float)config->smoothing_ms),
+                                0.0f,1.0f);
+            m->smoothed_x+=(vx-m->smoothed_x)*a;
+            m->smoothed_y+=(vy-m->smoothed_y)*a;
+        }
     }
     m->last_calc_ms=now;
+
+    // Sideways *translation* acceleration, distinct from angular velocity.
+    // Remove the gravity baseline, normalize to g, then apply a deadzone
+    // and a leak-free response filter. Constant speed/position cannot
+    // be reconstructed from just a 6-axis IMU.
+    float sideways=0.0f;
+    if(config->lateral_on && config->lateral_gain &&
+       m->gravity_valid && m->gravity_norm>0.15f) {
+        const unsigned axis=config->lateral_axis;
+        const float acc[3]={sample->ax,sample->ay,sample->az};
+        float horizontal_g=(acc[axis]-m->gravity_ref[axis])/m->gravity_norm;
+        if(config->lateral_invert)horizontal_g=-horizontal_g;
+        const float dz=(float)config->lateral_deadzone_mg/1000.0f;
+        if(fabsf(horizontal_g)>dz) {
+            const float signed_g=copysignf(fabsf(horizontal_g)-dz,horizontal_g);
+            const float wanted=signed_g*(float)config->lateral_gain;
+            if(config->lateral_smoothing_ms==0 || !m->lateral_last_calc_ms)
+                m->lateral_filtered=wanted;
+            else {
+                const uint64_t dt=now>=m->lateral_last_calc_ms ?
+                                  now-m->lateral_last_calc_ms:0;
+                const float alpha=clamp(
+                    1.0f-expf(-(float)dt/(float)config->lateral_smoothing_ms),
+                    0.0f,1.0f);
+                m->lateral_filtered+=(wanted-m->lateral_filtered)*alpha;
+            }
+            sideways=m->lateral_filtered;
+            m->lateral_last_calc_ms=now;
+        } else {
+            m->lateral_filtered=0; // genuinely stable near rest
+            m->lateral_last_calc_ms=0;
+        }
+    } else {
+        m->lateral_filtered=0;
+        m->lateral_last_calc_ms=0;
+    }
     m->mode=3;
     // Gyro mode is exclusive. NEVER add to real stick, even in the deadzone.
-    *ox=clamp_stick(m->smoothed_x);
+    *ox=clamp_stick(m->smoothed_x+sideways);
     *oy=clamp_stick(m->smoothed_y);
     return true;
 }
