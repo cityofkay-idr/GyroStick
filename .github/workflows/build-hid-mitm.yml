@@ -1,4 +1,4 @@
-name: Build GyroStick gyro aiming + Tesla overlay
+name: Build GyroStick v0.8 RU micro aim + Tesla
 
 on:
   push:
@@ -58,6 +58,9 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
           grep -q 'GS_CONFIG_VERSION 4U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'Radial \*output\* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c || grep -q 'Radial \*output\* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
           grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           grep -q 'gs_load_settings' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
@@ -68,7 +71,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-GYRO-AIM-TESLA-TEST
+          name: GYROSTICK-v0.8-RU-MICRO-AIM
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
