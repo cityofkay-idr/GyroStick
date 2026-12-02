@@ -21,6 +21,9 @@ typedef struct {
     float previous_x,previous_y;
     uint64_t previous_sample_ms;
     bool filtering;
+    bool stick_active;           // exclusive stick ownership
+    uint64_t gyro_resume_at_ms;  // stick release debounce deadline
+    uint32_t mode;               // 0=idle, 1=stick, 2=wait, 3=gyro
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);
