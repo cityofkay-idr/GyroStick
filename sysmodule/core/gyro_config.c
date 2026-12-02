@@ -12,7 +12,8 @@ GyroStickSettings gs_default_settings(void) {
     s.generation=1;s.active=0;s.source=0;
     s.sense_x=24000;s.sense_y=24000;
     s.deadzone_mrad=18;s.smoothing_ms=35;s.delay_ms=0;
-    s.anti_deadzone=1800;s.stick_gate=18000;s.accel_boost=0;
+    s.anti_deadzone=1800;s.stick_gate=2300;
+    s.stick_gain_pct=100;s.stick_release_ms=70;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     gs_seal_settings(&s);
     return s;
@@ -26,7 +27,9 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->sense_x>=100 && s->sense_x<=100000 &&
        s->sense_y>=100 && s->sense_y<=100000 &&
        s->deadzone_mrad<=300 && s->smoothing_ms<=200 && s->delay_ms<=100 &&
-       s->anti_deadzone<=8000 && s->stick_gate<=32767 && s->accel_boost<=100 &&
+       s->anti_deadzone<=8000 && s->stick_gate>=300 && s->stick_gate<=10300 &&
+       s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
+       s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
