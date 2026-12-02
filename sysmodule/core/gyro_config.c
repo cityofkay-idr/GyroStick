@@ -10,7 +10,15 @@ GyroStickSettings gs_default_settings(void) {
     GyroStickSettings s={0};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
     s.generation=1;s.active=0;s.source=0;
-    s.sense_x=24000;s.sense_y=24000;
+    // High-gain defaults compensate for titles with slow analog camera curves.
+    s.sense_x=220000;s.sense_y=220000;
+    s.gyro_speed_curve_pct=100;
+    s.lateral_on=1;
+    s.lateral_gain=70000;
+    s.lateral_deadzone_mg=90;
+    s.lateral_axis=0;
+    s.lateral_invert=0;
+    s.lateral_smoothing_ms=35;
     s.deadzone_mrad=18;s.smoothing_ms=35;s.delay_ms=0;
     s.anti_deadzone=1800;s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
@@ -24,8 +32,12 @@ void gs_seal_settings(GyroStickSettings *s) {
 bool gs_validate_settings(const GyroStickSettings *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
        s->bytes==sizeof(*s) && s->active<=1 && s->source<=2 &&
-       s->sense_x>=100 && s->sense_x<=100000 &&
-       s->sense_y>=100 && s->sense_y<=100000 &&
+       s->sense_x>=1000 && s->sense_x<=1000000 &&
+       s->sense_y>=1000 && s->sense_y<=1000000 &&
+       s->gyro_speed_curve_pct<=300 &&
+       s->lateral_on<=1 && s->lateral_gain<=400000 &&
+       s->lateral_deadzone_mg<=400 && s->lateral_axis<=2 &&
+       s->lateral_invert<=1 && s->lateral_smoothing_ms<=200 &&
        s->deadzone_mrad<=300 && s->smoothing_ms<=200 && s->delay_ms<=100 &&
        s->anti_deadzone<=8000 && s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
