@@ -1,0 +1,57 @@
+// GyroStick MITM game-view controller / settings state.
+// Included into upstream source/bridge.cpp inside its anonymous namespace.
+GyroStickSettings gs_cfg=gs_default_settings();
+GsMotionMath gs_math{};
+bool gs_active=false;
+bool gs_combo_was_down=false;
+bool gs_patch_enabled=false;
+bool gs_expired=false;
+s32 gs_delta_x=0, gs_delta_y=0;
+u64 gs_session_start_ms=0;
+u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
+u32 gs_loaded_generation=0;
+u32 gs_source_used=0,gs_last_status_counter=0;
+
+void gs_load_settings(u64 now_ms) {
+    if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
+       now_ms-gs_cfg_loaded_ms<300) return;
+    gs_cfg_loaded_ms=now_ms;
+    FILE *f=fopen(GS_CONFIG_PATH,"rb");
+    if(!f)return;
+    GyroStickSettings input{};
+    const bool ok=fread(&input,1,sizeof(input),f)==sizeof(input);
+    fclose(f);
+    if(!ok||!gs_validate_settings(&input))return;
+    if(input.generation!=gs_loaded_generation) {
+        gs_loaded_generation=input.generation;
+        gs_cfg=input;
+        gs_active=!gs_expired && input.active;
+        gs_math_reset(&gs_math);
+    }
+}
+void gs_write_status(u64 now_ms) {
+    if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
+       now_ms-gs_status_written_ms<1000) return;
+    gs_status_written_ms=now_ms;
+    GyroStickStatus s{};
+    s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
+    s.active=gs_active && !gs_expired;
+    s.source_used=gs_source_used;
+    s.fresh=gs_patch_enabled;
+    s.seconds_left=gs_expired?0:
+        (u32)((600000ULL-(now_ms-gs_session_start_ms))/1000ULL);
+    s.sample_counter=gs_last_status_counter;
+    gs_seal_status(&s);
+    mkdir("sdmc:/config/gyrostick",0777);
+    FILE *f=fopen(GS_STATUS_PATH,"wb");
+    if(f){fwrite(&s,1,sizeof(s),f);fclose(f);}
+}
+static s32 gs_clamp(s64 x) {
+    return static_cast<s32>(x>32767?32767:x<(-32767)?(-32767):x);
+}
+void gs_patch_state(void *state,void *) {
+    auto *pad=static_cast<HidNpadCommonState *>(state);
+    if(!(pad->attributes&HidNpadAttribute_IsConnected)) return;
+    pad->analog_stick_r.x=gs_clamp(static_cast<s64>(pad->analog_stick_r.x)+gs_delta_x);
+    pad->analog_stick_r.y=gs_clamp(static_cast<s64>(pad->analog_stick_r.y)+gs_delta_y);
+}
