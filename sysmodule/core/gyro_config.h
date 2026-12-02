@@ -40,6 +40,7 @@ typedef struct {
     uint32_t active;
     uint32_t source_used;        // 0=none, 1=Joy-Con, 2=SevenSix
     uint32_t fresh;
+    uint32_t control_mode;       // 0=idle, 1=stick, 2=stick release wait, 3=gyro
     uint32_t seconds_left;      // 10-minute test
     uint32_t sample_counter;
     uint32_t checksum;
