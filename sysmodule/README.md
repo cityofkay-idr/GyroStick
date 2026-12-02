@@ -1,6 +1,6 @@
 # GyroStick Stage 2 — Right-stick HID interception
 
-Status: **CORE READY / HID MITM NOT YET INSTALLED**
+Status: **CORE READY / EXPERIMENTAL HID MITM BUILDS / NOT TESTED ON SWITCH**
 
 ## Evidence from v0.4 console test (2026-12-02)
 
@@ -36,12 +36,12 @@ the appropriate license and attribution must be included. The current
    mode is an exact passthrough. A valid enabled mode modifies only the right
    analog stick, with bounded values and a configurable physical-stick blend.
    Unit tests include ASan/UBSan.
-2. **Pending — robust read-only HID MITM:** game-process filter, original
+2. **Experimental build / hardware verification pending — HID MITM:** game-process filter, original
    service/session forwarding, domain/clone correctness, fail-closed
    behavior, preservation of all real input. Do not install during this gate
    until startup and exit behavior has been reviewed against HOS 22.5.0
    and Atmosphère 1.11.2.
-3. **Pending — safe copy publication:** clone HID LIFO rings with stable
+3. **Experimental implementation / hardware verification pending — copy publication:** clone HID LIFO rings with stable
    sampling guards and coherent sequence numbers. Preserve all button and
    left-stick bytes; patch right-stick coordinates only in a *private
    process-owned view*, before publishing the copied sample.
@@ -61,3 +61,9 @@ the appropriate license and attribution must be included. The current
   right stick and reset the filter.
 - `sysmodule/core` is **not a deployable sysmodule**. The existing NRO in
   `source/` remains diagnostic-only.
+
+## First real HID MITM proof
+
+`hid_mitm/` builds a patched GPLv3-derived service from pinned Console Gyro Bridge sources. It targets actual `HidNpadCommonState.analog_stick_r` in private player-1 or handheld shared-memory samples. Current test output is a **fixed +6500 X** probe, not yet gyro-driven aiming. Injection is default OFF, requires a 1.5s physical-button enable chord, and has a latching emergency kill and 10-minute shutdown of the injection. One-shot authorization is consumed before hooking HID. The distributable build deliberately contains NO `boot2.flag`.
+
+**Do not install without reviewing `hid_mitm/README.md`.** Compile success and ASan/UBSan pass are not evidence of runtime compatibility with HOS 22.5.0 / Atmosphère 1.11.2. No shell or overlay is involved yet.
