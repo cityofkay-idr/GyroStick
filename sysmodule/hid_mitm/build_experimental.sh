@@ -24,6 +24,6 @@ cp -a "$UPSTREAM/source" "$UPSTREAM/bridge.json" "$UPSTREAM/build.sh" \
   "$UPSTREAM/LICENSE" "$UPSTREAM/UPSTREAM.md" "$OUT/package/source/"
 cp "$ROOT/sysmodule/hid_mitm/LICENSE" "$OUT/package/LICENSE"
 cp "$ROOT/sysmodule/hid_mitm/README.md" "$OUT/package/README-EXPERIMENTAL.md"
-printf "Program ID: 4200000047595354\nPin: %s\nboot2.flag included; ten short pulses per ZL+ZR+X\n" "$PIN" \
+printf "Program ID: 4200000047595354\nPin: %s\nboot2.flag included; v0.6 exclusive stick or gyro; no timeout\n" "$PIN" \
   > "$OUT/package/BUILD-INFO.txt"
 sha256sum "$OUT/package/atmosphere/contents/4200000047595354/exefs.nsp"
