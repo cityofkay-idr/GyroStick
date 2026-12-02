@@ -85,10 +85,6 @@ replace("source/bridge.cpp",
         "gyro::Lifo &motion_lifo() {",
         "[[maybe_unused]] gyro::Lifo &motion_lifo() {")
 replace("source/bridge.cpp",
-        "bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {",
-        "[[maybe_unused]] bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {")
-
-replace("source/bridge.cpp",
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O''',
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O
 GyroStickSafety gs_safety{};
@@ -157,7 +153,7 @@ replace("source/bridge.cpp",
     }
     return buttons;
 }
-bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {''')
+[[maybe_unused]] bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {''')
 
 # Explicitly disable old Console Gyro Bridge motion fallback for this experiment.
 # Only original game HID requests will run, forwarded normally.
