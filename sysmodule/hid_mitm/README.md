@@ -1,77 +1,93 @@
-# GyroStick: right-stick 10-pulse HID interception test
+# GyroStick Fine Aim v0.5 — HID MITM + Tesla overlay
 
-**Experimental system module, not yet hardware validated.** The test does
-NOT use the gyroscope. It checks whether the game accepts an altered
-right-analog-stick signal from Atmosphère HID MITM.
+**First integrated gyro-to-stick build.** The previous 10-pulse test is replaced with
+continuous gyro-assisted right-stick aiming. The HUD/overlay is a separate
+`GyroStick.ovl` file. The module keeps working after closing the overlay.
 
-## What it does
+## Use
 
-- Starts at Atmosphère boot via one empty `boot2.flag`.
-- In a running game, **press ZL + ZR + X** together.
-- On a NEW button press it produces **exactly 10 finite X-positive pulses**:
-  +16000 out of 32767 right-stick range for 70 ms, followed by the original
-  physical stick for 70 ms; repeats ten times (1.4 seconds total).
-- No permanent stick offset or toggle. After the sequence, the normal
-  right-stick input is immediately copied again.
-- Release the combination, then press it again to repeat ten pulses.
-  Holding it continuously does not retrigger.
-- **10-minute limit:** measured monotonically starting with the first hooked
-  game's HID input tick. When the limit expires, test pulses are disabled for
-  the remainder of that boot. The HID proxy process remains alive to avoid
-  breaking an active game's service session; only the injection stops.
-- Physical left stick, buttons, and other right-stick axis are unchanged.
-- This is a proof of interception for Handheld / Player 1 JoyDual / FullKey
-  HID input rings. Different game configurations may not respond.
+- **ZL + ZR + X:** toggle gyro assistance ON/OFF while in a game.
+  Press and release to toggle; holding does not continuously toggle.
+- The native right stick always works. Large right-stick input progressively
+  suppresses gyro assistance (configurable physical-stick threshold).
+- Rotate the console or chosen Joy-Con to make small aiming adjustments.
+- **Tesla overlay:** open the normal Tesla Menu, choose *GyroStick*.
+  Tesla Menu and nx-ovlloader must already be installed.
+- The test-mode **10-minute window** from the first game HID tick is retained;
+  at expiry assistance turns off until reboot. The MITM service stays resident
+  rather than killing existing game HID sessions.
+- Default assistance state is OFF. Reboot does not start injecting stick input
+  until you toggle it on, unless an enabled state was explicitly saved in the
+  overlay settings.
 
-The derived MITM and atomic shared-memory copying are adapted from
+## Sources
+
+Three choices in the Tesla overlay: **Auto**, **Joy-Con**, **Console**.
+
+- Joy-Con/Handheld: uses live native SixAxis right-side ring; the module
+  requests sampling using the game's HID AppletResourceUserId.
+- Console: uses the SevenSix transfer-memory path adapted from
+  Console Gyro Bridge. These are fused console motion values, **not
+  verified raw tablet-only IMU samples**.
+- Auto: first tries native SixAxis; if fresh samples are unavailable,
+  tries SevenSix.
+
+Motion axes are currently mapped with gyro **Y** -> horizontal stick X,
+gyro **X** -> vertical stick Y. Use Invert X/Y to correct direction.
+These default axes and scale must be checked in actual games.
+
+## Tesla controls
+
+- Gyro assist enable
+- Sensor source: Auto / Joy-Con / Console
+- X and Y sensitivity, inversion
+- Gyro deadzone (angular speed below it is ignored)
+- Game anti-deadzone (compensates game's built-in analog stick deadzone)
+- Smoothing time (milliseconds)
+- Input delay (milliseconds, 0 means no intentional delay)
+- Physical right-stick priority gate
+- Angular-acceleration speed boost
+- Reset defaults
+- Shows runtime status (ON/OFF, source, whether fresh motion was read)
+
+Settings are stored at `sdmc:/config/gyrostick/settings.bin` using a versioned
+fixed-size structure and FNV checksum. A malformed file is ignored. The
+module periodically reloads the file without restarting the game and writes
+`status.bin` for the overlay. This build does **not** attempt orientation
+from accelerometer alone: accelerometer data is read from Joy-Con SixAxis but
+cursor movement is driven by angular velocity, with optional angular-
+acceleration-based boost. Inferring pointer velocity by integrating raw
+linear acceleration would drift badly.
+
+## Installation
+
+1. Download the GitHub Actions artifact `GYROSTICK-GYRO-AIM-TESLA-TEST`.
+2. Extract it and copy/merge the archive's `atmosphere` folder into your
+   existing SD card's `/atmosphere`. The module lives at
+   `atmosphere/contents/4200000047595354/exefs.nsp`, and `flags/boot2.flag`
+   enables its startup. This **replaces** the prior ten-pulse version.
+3. Copy `switch/.overlays/GyroStick.ovl` to that path on SD.
+4. If Tesla Menu and nx-ovlloader are absent, install them separately from
+   their official compatible releases; the `.ovl` alone cannot run them.
+5. Fully reboot into Atmosphère. Open a game, press ZL+ZR+X to enable,
+   aim using console motion, and open Tesla Overlay to tune settings.
+
+## Limitations and rollback
+
+- No real-hardware compatibility test of this new combined build has occurred
+  yet; HOS 22.5.0 / Atmosphère 1.11.2 must be verified on device.
+- A successful GitHub cross-compile is not proof HID input works in games.
+- The 10-minute cutoff is software; a frozen sysmodule can also freeze its
+  timer. An HID MITM is a privileged integration.
+- Never simultaneously install multiple `hid` MITMs, such as Console Gyro
+  Bridge or sys-con.
+- To disable, delete only
+  `atmosphere/contents/4200000047595354/flags/boot2.flag` with independent
+  SD access (Hekate or card reader), then reboot.
+- Avoid replacing the whole `atmosphere/contents` folder.
+
+This project builds a derivative HID MITM based on
 [Console Gyro Bridge](https://github.com/Pianist13r/console-gyro-bridge)
-at `4ebc2d8338565ef8a72de9c606e9ac280ba2ace4`, under GNU GPLv3.
-The original software remains credited in the complete generated source.
-
-## Install (after checking your SD recovery path)
-
-1. Download the successful GitHub Actions artifact
-   `GYROSTICK-HID-MITM-10-PULSE-TEST` and extract it on Android.
-2. Through ftpd / Total Commander, copy the **contents of the artifact's
-   `atmosphere` folder**, merging with the existing SD `/atmosphere`
-   folder. **Do not overwrite the entire `contents` directory.**
-3. The expected files are:
-
-   `/atmosphere/contents/4200000047595354/exefs.nsp`
-
-   `/atmosphere/contents/4200000047595354/flags/boot2.flag` (empty)
-4. Perform a full Switch reboot into Atmosphère and start a game using the
-   normal right stick. Press `ZL+ZR+X`; watch for ten brief rightward motions.
-   Release all three buttons, press again to repeat if desired.
-
-No `arm-once`, `disabled` file, extra launcher, GUI, or overlay.
-
-## Risks and recovery
-
-A finite output pulse does not make a **system-wide HID MITM** intrinsically
-safe: if the module crashes or hangs while publishing a sample, the final
-published data may remain stale, and the software 10-minute timer may fail.
-Automatic tests cannot establish runtime compatibility with HOS 22.5.0 and
-Atmosphère 1.11.2. Only install if you know how to access and edit the SD card
-without relying on the running system / ftpd.
-
-**To permanently disable:** with independent SD access (Hekate SD or card
-reader), delete **only**
-`/atmosphere/contents/4200000047595354/flags/boot2.flag` then reboot.
-Alternatively remove the entire `4200000047595354` folder. Do not remove
-other modules. A forced shutdown via POWER is a last resort; it does not itself
-guarantee a clean recovery from a crashing boot-time MITM.
-
-Do **not** run simultaneously with any other `hid` MITM (e.g. sys-con or
-Console Gyro Bridge). This is an experimental module, not a verified release.
-
-## Internal logic
-
-The real HID shared memory is never written. The game's process receives a
-private HID memory view. Original samples are copied with validated guard
-words, the X offset is applied to private sample data during each 70ms ON
-window, and original data are re-published during each OFF window and after
-expiry. The core pulse schedule is tested independently with UBSan/ASan,
-including ten pulses exactly, release-to-retrigger, hold behavior, timeout,
-and monotonic-clock regression. Private-ring mutation has its own
-ASan/UBSan test. The remaining gyro-to-stick mapping code is not enabled.
+pinned at `4ebc2d8338565ef8a72de9c606e9ac280ba2ace4`,
+distributed with GPL-3.0 license and complete source. The overlay uses
+[libtesla](https://github.com/WerWolv/libtesla), GPL.
