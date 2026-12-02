@@ -1,12 +1,12 @@
-name: Build experimental HID MITM (NOT INSTALLABLE)
+name: Build GyroStick ten-pulse HID MITM
 
 on:
   push:
     branches: [main]
     paths:
       - "sysmodule/hid_mitm/**"
-      - "sysmodule/core/safety.h"
-      - "sysmodule/core/safety.c"
+      - "sysmodule/core/pulse.h"
+      - "sysmodule/core/pulse.c"
       - ".github/workflows/build-hid-mitm.yml"
   workflow_dispatch:
 
@@ -48,16 +48,18 @@ jobs:
       - name: Check staging safety
         run: |
           test -s sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/exefs.nsp
-          test ! -e sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/flags/boot2.flag
-          grep -q gyrostick_safety_tick sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'arm-once' sysmodule/hid_mitm/out/package/source/source/runtime.cpp
-          grep -q 'GS_KILL_COMBO' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
+          test -f sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/flags/boot2.flag
+          test ! -s sysmodule/hid_mitm/out/package/atmosphere/contents/4200000047595354/flags/boot2.flag
+          grep -q gyrostick_pulse_tick sysmodule/hid_mitm/out/package/source/source/bridge.cpp
+          ! grep -q 'arm-once' sysmodule/hid_mitm/out/package/source/source/runtime.cpp
+          grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
+          grep -q 'GS_PULSE_COUNT 10' sysmodule/hid_mitm/out/package/source/source/gyrostick_pulse.h
           grep -q 'transform_state' sysmodule/hid_mitm/out/package/source/source/ring.cpp
           grep -q 'GNU GENERAL PUBLIC LICENSE' sysmodule/hid_mitm/out/package/LICENSE
-      - name: Upload research artifact, no autostart
+      - name: Upload ten-pulse module and GPL source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-HID-MITM-EXPERIMENTAL-DO-NOT-INSTALL
+          name: GYROSTICK-HID-MITM-10-PULSE-TEST
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
