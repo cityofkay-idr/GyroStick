@@ -16,4 +16,8 @@ make -C "$DIR" -j2
 test -s "$DIR/GyroStick.ovl"
 mkdir -p "$ROOT/sysmodule/hid_mitm/out/package/switch/.overlays"
 cp "$DIR/GyroStick.ovl" "$ROOT/sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl"
+mkdir -p "$ROOT/sysmodule/hid_mitm/out/package/source/overlay"
+cp -a "$DIR/source" "$DIR/include" "$DIR/Makefile"   "$ROOT/sysmodule/hid_mitm/out/package/source/overlay/"
+mkdir -p "$ROOT/sysmodule/hid_mitm/out/package/source/libtesla"
+cp -a "$DIR/vendor/libtesla/include" "$DIR/vendor/libtesla/LICENSE"   "$ROOT/sysmodule/hid_mitm/out/package/source/libtesla/"
 echo "Built GyroStick.ovl; Tesla Menu + nx-ovlloader required on Switch."
