@@ -49,8 +49,22 @@ bool save_cfg() {
 }
 std::string source_string(unsigned source) {
     if(source==1)return "Joy-Con";
-    if(source==2)return "Console";
-    return "Auto";
+    if(source==2)return "Консоль";
+    return "Авто";
+}
+// Very fine 1 mrad/s steps near zero, wide range for noisy hardware.
+constexpr uint32_t gyro_deadzone_steps[21]={
+     0,1,2,3,4,5,6,7,8,9,10,12,15,20,30,40,60,100,150,220,300
+};
+u8 gyro_deadzone_index(uint32_t v) {
+    u8 best=0;
+    uint32_t distance=0xFFFFFFFFu;
+    for(u8 i=0;i<21;i++){
+        const uint32_t candidate=gyro_deadzone_steps[i];
+        const uint32_t delta=v>candidate?v-candidate:candidate-v;
+        if(delta<distance){distance=delta;best=i;}
+    }
+    return best;
 }
 void write_field(uint32_t &field,uint32_t v){field=v;save_cfg();}
 }
@@ -65,20 +79,20 @@ public:
         read_cfg();
         have_status=read_status();
         if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Motion Control v0.7");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Точная наводка v0.8");
         auto *list=new tsl::elm::List();
-        list->addItem(new tsl::elm::CategoryHeader("Stick OR gyro: exclusive control"));
-        state=new tsl::elm::ListItem("Running",have_status?(status.active?"ON":"OFF"):"No status");
+        list->addItem(new tsl::elm::CategoryHeader("Стик ИЛИ датчики"));
+        state=new tsl::elm::ListItem("Работа",have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных");
         list->addItem(state);
-        feedback=new tsl::elm::ListItem("Motion",have_status?
-            source_string(status.source_used):"Waiting");
+        feedback=new tsl::elm::ListItem("Датчик",have_status?
+            source_string(status.source_used):"Ожидание");
         list->addItem(feedback);
-        control=new tsl::elm::ListItem("Control mode",have_status?
-            (status.control_mode==1?"STICK":status.control_mode==2?"RELEASE":
-             status.control_mode==3?"GYRO":"IDLE"):"Waiting");
+        control=new tsl::elm::ListItem("Режим",have_status?
+            (status.control_mode==1?"СТИК":status.control_mode==2?"ВОЗВРАТ":
+             status.control_mode==3?"ГИРО":"ПОКОЙ"):"Ожидание");
         list->addItem(control);
 
-        auto *enabled=new tsl::elm::ToggleListItem("Gyro assist",have_status?
+        auto *enabled=new tsl::elm::ToggleListItem("Датчики: вкл/выкл",have_status?
             status.active!=0:cfg.active!=0);
         enabled->setStateChangedListener([this](bool v){
             cfg.active=v?1:0;
@@ -86,7 +100,7 @@ public:
         });
         list->addItem(enabled);
 
-        auto *source=new tsl::elm::ListItem("Sensor",source_string(cfg.source));
+        auto *source=new tsl::elm::ListItem("Источник",source_string(cfg.source));
         source->setClickListener([source](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             cfg.source=(cfg.source+1)%3;
@@ -95,41 +109,52 @@ public:
         });
         list->addItem(source);
 
-        auto *invertx=new tsl::elm::ToggleListItem("Invert X",cfg.invert_x!=0);
+        auto *invertx=new tsl::elm::ToggleListItem("Инверсия X",cfg.invert_x!=0);
         invertx->setStateChangedListener([](bool v){cfg.invert_x=v;save_cfg();});
         list->addItem(invertx);
-        auto *inverty=new tsl::elm::ToggleListItem("Invert Y",cfg.invert_y!=0);
+        auto *inverty=new tsl::elm::ToggleListItem("Инверсия Y",cfg.invert_y!=0);
         inverty->setStateChangedListener([](bool v){cfg.invert_y=v;save_cfg();});
         list->addItem(inverty);
 
-        slider(list,"Gyro speed horizontal","GX",(cfg.sense_x-1000)/49950,
-               [](u8 i){write_field(cfg.sense_x,1000+i*49950);});
-        slider(list,"Gyro speed vertical","GY",(cfg.sense_y-1000)/49950,
-               [](u8 i){write_field(cfg.sense_y,1000+i*49950);});
-        slider(list,"Fast turn boost","FT",cfg.gyro_speed_curve_pct/15,
-               [](u8 i){write_field(cfg.gyro_speed_curve_pct,i*15);});
-        slider(list,"Gyro deadzone","DZ",cfg.deadzone_mrad/15,
-               [](u8 i){write_field(cfg.deadzone_mrad,i*15);});
-        slider(list,"Game anti-deadzone","AD",cfg.anti_deadzone/400,
-               [](u8 i){write_field(cfg.anti_deadzone,i*400);});
-        slider(list,"Smoothing (ms)","SM",cfg.smoothing_ms/10,
-               [](u8 i){write_field(cfg.smoothing_ms,i*10);});
-        slider(list,"Input delay (ms)","DL",cfg.delay_ms/5,
-               [](u8 i){write_field(cfg.delay_ms,i*5);});
-        slider(list,"Stick takeover threshold","ST",(cfg.stick_gate-300)/500,
-               [](u8 i){write_field(cfg.stick_gate,300+i*500);});
-        slider(list,"Physical stick speed %","SP",(cfg.stick_gain_pct-50)/10,
-               [](u8 i){write_field(cfg.stick_gain_pct,50+i*10);});
-        slider(list,"Stick release wait (ms)","RW",cfg.stick_release_ms/10,
-               [](u8 i){write_field(cfg.stick_release_ms,i*10);});
-        slider(list,"Angular accel boost","AC",cfg.accel_boost/5,
-               [](u8 i){write_field(cfg.accel_boost,i*5);});
+        slider(list,"Гироскоп X","GX",(cfg.sense_x-1000)/49950,
+               [](u8 i){write_field(cfg.sense_x,1000+i*49950);},
+               [](u8 i){return std::to_string(1000+i*49950)+"";});
+        slider(list,"Гироскоп Y","GY",(cfg.sense_y-1000)/49950,
+               [](u8 i){write_field(cfg.sense_y,1000+i*49950);},
+               [](u8 i){return std::to_string(1000+i*49950)+"";});
+        slider(list,"Ускорение поворота","FT",cfg.gyro_speed_curve_pct/15,
+               [](u8 i){write_field(cfg.gyro_speed_curve_pct,i*15);},
+               [](u8 i){return std::to_string(i*15)+"%";});
+        slider(list,"Мёртвая зона","DZ",gyro_deadzone_index(cfg.deadzone_mrad),
+               [](u8 i){write_field(cfg.deadzone_mrad,gyro_deadzone_steps[i]);},
+               [](u8 i){return std::to_string(gyro_deadzone_steps[i])+" мрад/с";});
+        slider(list,"Порог игры","AD",cfg.anti_deadzone/800,
+               [](u8 i){write_field(cfg.anti_deadzone,i*800);},
+               [](u8 i){return std::to_string(i*800);});
+        slider(list,"Сглаживание","SM",cfg.smoothing_ms/10,
+               [](u8 i){write_field(cfg.smoothing_ms,i*10);},
+               [](u8 i){return std::to_string(i*10)+" мс";});
+        slider(list,"Задержка ввода","DL",cfg.delay_ms/5,
+               [](u8 i){write_field(cfg.delay_ms,i*5);},
+               [](u8 i){return std::to_string(i*5)+" мс";});
+        slider(list,"Захват стика","ST",(cfg.stick_gate-300)/500,
+               [](u8 i){write_field(cfg.stick_gate,300+i*500);},
+               [](u8 i){return std::to_string(300+i*500)+"";});
+        slider(list,"Скорость стика","SP",(cfg.stick_gain_pct-50)/10,
+               [](u8 i){write_field(cfg.stick_gain_pct,50+i*10);},
+               [](u8 i){return std::to_string(50+i*10)+"%";});
+        slider(list,"Возврат гироскопа","RW",cfg.stick_release_ms/10,
+               [](u8 i){write_field(cfg.stick_release_ms,i*10);},
+               [](u8 i){return std::to_string(i*10)+" мс";});
+        slider(list,"Ускорение рывка","AC",cfg.accel_boost/5,
+               [](u8 i){write_field(cfg.accel_boost,i*5);},
+               [](u8 i){return std::to_string(i*5)+"%";});
 
-        list->addItem(new tsl::elm::CategoryHeader("SIDEWAYS MOVE (accelerometer)"));
-        auto *side=new tsl::elm::ToggleListItem("Sideways movement",cfg.lateral_on!=0);
+        list->addItem(new tsl::elm::CategoryHeader("БОКОВОЕ ДВИЖЕНИЕ"));
+        auto *side=new tsl::elm::ToggleListItem("Боковое управление",cfg.lateral_on!=0);
         side->setStateChangedListener([](bool v){cfg.lateral_on=v;save_cfg();});
         list->addItem(side);
-        auto *axis=new tsl::elm::ListItem("Sideways sensor axis",
+        auto *axis=new tsl::elm::ListItem("Ось бокового",
             cfg.lateral_axis==0?"X":cfg.lateral_axis==1?"Y":"Z");
         axis->setClickListener([axis](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
@@ -138,20 +163,23 @@ public:
             save_cfg();return true;
         });
         list->addItem(axis);
-        auto *invert_side=new tsl::elm::ToggleListItem("Invert sideways",cfg.lateral_invert!=0);
+        auto *invert_side=new tsl::elm::ToggleListItem("Инверсия бокового",cfg.lateral_invert!=0);
         invert_side->setStateChangedListener([](bool v){
             cfg.lateral_invert=v;save_cfg();
         });
         list->addItem(invert_side);
-        slider(list,"Sideways acceleration speed","SA",cfg.lateral_gain/20000,
-               [](u8 i){write_field(cfg.lateral_gain,i*20000);});
-        slider(list,"Sideways deadzone (mg)","SD",cfg.lateral_deadzone_mg/20,
-               [](u8 i){write_field(cfg.lateral_deadzone_mg,i*20);});
-        slider(list,"Sideways smoothing (ms)","SS",cfg.lateral_smoothing_ms/10,
-               [](u8 i){write_field(cfg.lateral_smoothing_ms,i*10);});
-        list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: gyro ON/OFF"));
-        list->addItem(new tsl::elm::CategoryHeader("Tesla: L + Down + R3 (opens overlay menu)"));
-        auto *defaults=new tsl::elm::ListItem("Reset to defaults","A");
+        slider(list,"Скорость бокового","SA",cfg.lateral_gain/20000,
+               [](u8 i){write_field(cfg.lateral_gain,i*20000);},
+               [](u8 i){return std::to_string(i*20000)+"";});
+        slider(list,"Порог бокового","SD",cfg.lateral_deadzone_mg/20,
+               [](u8 i){write_field(cfg.lateral_deadzone_mg,i*20);},
+               [](u8 i){return std::to_string(i*20)+" мг";});
+        slider(list,"Сглаж. бокового","SS",cfg.lateral_smoothing_ms/10,
+               [](u8 i){write_field(cfg.lateral_smoothing_ms,i*10);},
+               [](u8 i){return std::to_string(i*10)+" мс";});
+        list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
+        list->addItem(new tsl::elm::CategoryHeader("Tesla: L + вниз + R3"));
+        auto *defaults=new tsl::elm::ListItem("Сброс настроек","A");
         defaults->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             const uint32_t next=cfg.generation+1;
@@ -166,23 +194,30 @@ public:
         return frame;
     }
     void slider(tsl::elm::List *list,const std::string &title,const char icon[3],
-                u8 progress,std::function<void(u8)> callback) {
-        list->addItem(new tsl::elm::CategoryHeader(title));
+                u8 progress,std::function<void(u8)> callback,
+                std::function<std::string(u8)> number={}) {
+        const u8 actual=progress>20?20:progress;
+        auto *label=new tsl::elm::CategoryHeader(title+
+                      (number?": "+number(actual):""));
+        list->addItem(label);
         auto *bar=new tsl::elm::StepTrackBar(icon,21);
-        bar->setProgress(progress>20?20:progress);
-        bar->setValueChangedListener(std::move(callback));
+        bar->setProgress(actual);
+        bar->setValueChangedListener([label,title,callback,number](u8 step){
+            if(number)label->setText(title+": "+number(step));
+            callback(step);
+        });
         list->addItem(bar);
     }
     virtual void update() override {
         if(++frames%60!=0)return;
         have_status=read_status();
-        if(state)state->setValue(have_status?(status.active?"ON":"OFF"):"No status",!status.active);
+        if(state)state->setValue(have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных",!status.active);
         if(feedback)feedback->setValue(have_status?
-            (status.fresh?source_string(status.source_used):"No gyro output"):"Offline");
+            (status.fresh?source_string(status.source_used):"Нет движения"):"Нет связи");
         if(control)control->setValue(have_status?
-            (status.control_mode==1?"STICK":
-             status.control_mode==2?"RELEASE":
-             status.control_mode==3?"GYRO":"IDLE"):"Offline");
+            (status.control_mode==1?"СТИК":
+             status.control_mode==2?"ВОЗВРАТ":
+             status.control_mode==3?"ГИРО":"ПОКОЙ"):"Нет связи");
     }
 };
 
