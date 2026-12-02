@@ -7,10 +7,10 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 1U
+#define GS_CONFIG_VERSION 2U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 17U
+#define GS_SETTINGS_FIELDS 19U
 
 typedef struct {
     uint32_t magic;
@@ -25,7 +25,9 @@ typedef struct {
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
     uint32_t anti_deadzone;    // 0..8000, compensates game right-stick threshold
-    uint32_t stick_gate;        // physical stick magnitude at which gyro suppressed
+    uint32_t stick_gate;        // physical stick takeover threshold (300..10300)
+    uint32_t stick_gain_pct;    // independent physical stick speed (50..250 %)
+    uint32_t stick_release_ms;  // quiet period after stick release (0..200 ms)
     uint32_t accel_boost;       // percentage boost from angular acceleration (0..100)
     uint32_t invert_x;
     uint32_t invert_y;
