@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 2U
+#define GS_CONFIG_VERSION 3U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
 #define GS_SETTINGS_FIELDS 19U
@@ -19,15 +19,15 @@ typedef struct {
     uint32_t generation;
     uint32_t active;            // applied when overlay saves, hotkey toggles at runtime
     uint32_t source;            // 0=auto; 1=Joy-Con/handheld, 2=console SevenSix
-    uint32_t sense_x;           // stick units per 1rad/s, 100..24000
+    uint32_t sense_x;           // gyro stick units per 1rad/s, 100..100000
     uint32_t sense_y;
     uint32_t deadzone_mrad;     // 0..300 milliradians/s
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
     uint32_t anti_deadzone;    // 0..8000, compensates game right-stick threshold
-    uint32_t stick_gate;        // physical stick takeover threshold (300..10300)
+    uint32_t stick_gate;        // stick detection threshold (300..10300), gyro OFF above it
     uint32_t stick_gain_pct;    // independent physical stick speed (50..250 %)
-    uint32_t stick_release_ms;  // quiet period after stick release (0..200 ms)
+    uint32_t stick_release_ms;  // optional release debounce (0=immediate; 0..200 ms)
     uint32_t accel_boost;       // percentage boost from angular acceleration (0..100)
     uint32_t invert_x;
     uint32_t invert_y;
@@ -41,7 +41,6 @@ typedef struct {
     uint32_t source_used;        // 0=none, 1=Joy-Con, 2=SevenSix
     uint32_t fresh;
     uint32_t control_mode;       // 0=idle, 1=stick, 2=stick release wait, 3=gyro
-    uint32_t seconds_left;      // 10-minute test
     uint32_t sample_counter;
     uint32_t checksum;
 } GyroStickStatus;
