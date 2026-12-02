@@ -1,0 +1,22 @@
+#include "../core/gyro_config.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+  GyroStickSettings s=gs_default_settings();
+  assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
+  assert(gs_validate_settings(&s) && !s.active && s.source==0);
+  s.active=1;s.generation++;gs_seal_settings(&s);
+  assert(gs_validate_settings(&s));
+  unsigned char raw[sizeof(s)];
+  memcpy(raw,&s,sizeof(s));
+  raw[20]^=1;
+  GyroStickSettings corrupted;memcpy(&corrupted,raw,sizeof(s));
+  assert(!gs_validate_settings(&corrupted));
+  s.deadzone_mrad=301;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
+  GyroStickStatus st={0};
+  st.magic=GS_CONFIG_MAGIC;st.version=GS_CONFIG_VERSION;
+  gs_seal_status(&st);assert(gs_validate_status(&st));
+  st.active=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
+  puts("PASS config: defaults, generation, corruption, range, status");
+}
