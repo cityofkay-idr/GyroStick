@@ -36,13 +36,13 @@ int main() {
     gyro::RingLayout layout={
         0,sizeof(Ring),4,sizeof(Entry),offsetof(Entry,state),offsetof(Pad,sampling_number)
     };
-    int32_t offset=6500;
+    int32_t offset=16000;
     gyro::RingResult result{};
 
     assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),
             nullptr,nullptr,&result,patch,&offset));
     assert(fake.header.count==1);
-    assert(fake.storage[fake.header.tail].state.right_x==6500);
+    assert(fake.storage[fake.header.tail].state.right_x==16000);
     assert(fake.storage[fake.header.tail].state.right_y==300);
     assert(fake.storage[fake.header.tail].state.buttons==0x55AA55AA);
     assert(fake.storage[fake.header.tail].state.left_x==100);
