@@ -29,55 +29,35 @@ The Console Gyro Bridge is GPL-3.0; if any of its code is copied or adapted,
 the appropriate license and attribution must be included. The current
 `sysmodule/core` is original, independently implemented mapping logic.
 
-## Implementation gates
+## Current implementation — Dual Control v0.6
 
-1. **Complete — pure data transform:** `sysmodule/core/stick_core.h/.c` takes
-   a *copy* of controller state and optional fresh motion input. A disabled
-   mode is an exact passthrough. A valid enabled mode modifies only the right
-   analog stick, with bounded values and a configurable physical-stick blend.
-   Unit tests include ASan/UBSan.
-2. **Experimental build / hardware verification pending — HID MITM:** game-process filter, original
-   service/session forwarding, domain/clone correctness, fail-closed
-   behavior, preservation of all real input. Do not install during this gate
-   until startup and exit behavior has been reviewed against HOS 22.5.0
-   and Atmosphère 1.11.2.
-3. **Experimental implementation / hardware verification pending — copy publication:** clone HID LIFO rings with stable
-   sampling guards and coherent sequence numbers. Preserve all button and
-   left-stick bytes; patch right-stick coordinates only in a *private
-   process-owned view*, before publishing the copied sample.
-4. **Pending — first live aiming test:** confirm the real motion source and axis orientation in a game,
-   then add real gyro mapping with calibration and selectable Joy-Con/console
-   sensor. Must implement a way to disable the module without a game running
-   and retain an SD-card rollback path for a broken system-module startup.
+The game receives a private HID shared memory view. The interceptor patches
+only its right-stick X/Y coordinates.
 
-## Safety boundaries
+- **Only the stick:** while the physical right stick is moved past the
+  takeover threshold, gyro output is OFF and physical stick speed is adjusted
+  by its own gain percentage.
+- **Only the gyro:** as soon as the right stick returns to center, gyro output
+  takes over. Default release wait is 0ms; optional debouncing and hysteresis
+  prevent noisy boundaries.
+- **Never mixed:** there is no additive velocity and no partial blending.
+  Gyro sensitivity and physical-stick speed are independent settings.
+- The gyro has its own deadzone, smoothing, delay, anti-deadzone and optional
+  angular-acceleration boost. Its motion source is native SixAxis with
+  SevenSix fallback.
+- **No ten-minute timeout**. ZL+ZR+X switches the mode ON/OFF, and Tesla
+  `GyroStick.ovl` allows tuning while playing.
+- Config and status use validated version 3 structures. Earlier settings
+  are ignored and defaults are loaded.
+- The original handheld v0.4 diagnostic NRO remains separate.
 
-- DO NOT write to the kernel's real HID shared memory.
-- Build does not install anything onto the user's Switch. The artifact
-  includes a boot flag, so copying it to SD is an intentional opt-in action.
-- NEVER treat a successful C compile or unit test as proof that a MITM
-  system module can boot safely on real firmware.
-- If the source is stale, absent, NaN, or disabled, preserve the original
-  right stick and reset the filter.
-- `sysmodule/core` is **not a deployable sysmodule**. The existing NRO in
-  `source/` remains diagnostic-only.
+**Hardware status:** the previous ten-pulse HID injection worked on the user's
+Switch. This new dual-input runtime has passed host tests and cross-compilation,
+but must still be checked on actual HOS 22.5.0 / Atmosphère 1.11.2.
 
-## Integrated gyro aiming (v0.5 test)
+Recovery: remove only
+`atmosphere/contents/4200000047595354/flags/boot2.flag` with independent
+SD access and reboot. Do not install multiple HID MITM modules concurrently.
 
-The native right-hand controller SixAxis and console SevenSix fallback are
-wired to the game-only right-stick samples in the HID MITM.
-
-- `ZL+ZR+X` toggles gyro assistance without opening the Tesla overlay.
-- Physical right stick always takes priority for larger turns; gyro is additive
-  for fine aiming.
-- Tesla `GyroStick.ovl` offers X/Y sensitivity, inverted axes, deadzone,
-  game anti-deadzone, smoothing, configurable input delay, angular-acceleration
-  boost, physical stick priority gate and sensor selection.
-- A versioned validated config file is reloaded while playing.
-- The 10-minute test-mode cutoff remains active, with input passthrough
-  afterward; it is **not** an independent hardware watchdog.
-
-The experimental build compiles in GitHub Actions, but the *new gyro-enabled
-runtime* still requires first hardware verification on the user's HOS
-22.5.0 / Atmosphère 1.11.2 system. Details and rollback are in
-[`hid_mitm/README.md`](hid_mitm/README.md).
+See [`hid_mitm/README.md`](hid_mitm/README.md) for exact files, controls,
+source mapping and rollback instructions.
