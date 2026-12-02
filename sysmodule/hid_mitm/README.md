@@ -12,7 +12,7 @@ and the GPL license. It does NOT contain a \`boot2.flag\`.
 - Hooks the real \`hid\` service via Atmosphère's SM MITM.
 - Reads the *real* NPAD controller rings and mirrors them into a game-only
   shared memory view, preserving original button and left-stick state.
-- A **deliberate small constant probe (+2800 X, 0 Y)** can be added to the
+- A **deliberate small constant probe (+6500 X, 0 Y)** can be added to the
   right stick of player 1 or Handheld in that **copy**.
 - Changes to the sample happen in a validated scratch copy *before atomic
   publication*. The real system HID shared memory is never changed.
