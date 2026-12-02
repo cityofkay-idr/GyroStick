@@ -29,35 +29,25 @@ The Console Gyro Bridge is GPL-3.0; if any of its code is copied or adapted,
 the appropriate license and attribution must be included. The current
 `sysmodule/core` is original, independently implemented mapping logic.
 
-## Current implementation — Dual Control v0.6
+## Current implementation — Motion Control v0.7
 
-The game receives a private HID shared memory view. The interceptor patches
-only its right-stick X/Y coordinates.
+- The physical right analog stick has absolute priority. While used, both
+  gyro rotation and sideways-acceleration emulation are disabled.
+- When the stick returns to center, motion input takes over immediately by
+  default. No additive blend with physical stick.
+- Stronger independent gyro X/Y sensitivities up to 1,000,000 units/(rad/s),
+  plus nonlinear fast-turn boost (0..300%).
+- Sideways acceleration gestures with gravity baseline removal and normalized
+  g units, adjustable axis X/Y/Z, inversion, deadzone, smoothing and gain.
+  This responds to acceleration, not tracked translation position.
+- Tesla settings are in an included GyroStick.ovl. Opening Tesla requires its
+  own launcher hotkey; ZL+ZR+X **only toggles motion input**.
+- No 10-minute cutoff. Old configuration version 3 is not compatible; new
+  version 4 defaults apply.
+- Host sensor and safety tests use AddressSanitizer/UBSan; the real gyro
+  version must still be validated in-game before calling it hardware proven.
+- Emergency rollback: remove only the GyroStick module's
+  flags/boot2.flag with independent SD card access.
 
-- **Only the stick:** while the physical right stick is moved past the
-  takeover threshold, gyro output is OFF and physical stick speed is adjusted
-  by its own gain percentage.
-- **Only the gyro:** as soon as the right stick returns to center, gyro output
-  takes over. Default release wait is 0ms; optional debouncing and hysteresis
-  prevent noisy boundaries.
-- **Never mixed:** there is no additive velocity and no partial blending.
-  Gyro sensitivity and physical-stick speed are independent settings.
-- The gyro has its own deadzone, smoothing, delay, anti-deadzone and optional
-  angular-acceleration boost. Its motion source is native SixAxis with
-  SevenSix fallback.
-- **No ten-minute timeout**. ZL+ZR+X switches the mode ON/OFF, and Tesla
-  `GyroStick.ovl` allows tuning while playing.
-- Config and status use validated version 3 structures. Earlier settings
-  are ignored and defaults are loaded.
-- The original handheld v0.4 diagnostic NRO remains separate.
-
-**Hardware status:** the previous ten-pulse HID injection worked on the user's
-Switch. This new dual-input runtime has passed host tests and cross-compilation,
-but must still be checked on actual HOS 22.5.0 / Atmosphère 1.11.2.
-
-Recovery: remove only
-`atmosphere/contents/4200000047595354/flags/boot2.flag` with independent
-SD access and reboot. Do not install multiple HID MITM modules concurrently.
-
-See [`hid_mitm/README.md`](hid_mitm/README.md) for exact files, controls,
-source mapping and rollback instructions.
+For current controls, installation and licensing see
+[hid_mitm/README.md](hid_mitm/README.md).
