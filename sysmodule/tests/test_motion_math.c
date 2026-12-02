@@ -264,11 +264,19 @@ int main(void) {
     assert(gs_math_push(&m,&gyro));
     assert(gs_math_apply(&m,&cfg,1300020,0,0,&x,&y));
     assert(m.mode==3 && x>micro_output && y==0);
-    // Releasing the console / falling below the sensor gate must stop now.
+    // A small reversal should change direction promptly, not sit in
+    // a long smoothing tail after the old direction.
     gyro.timestamp_ms=1300030;
-    gyro.wy=0;
+    gyro.wy=-0.009f;
     assert(gs_math_push(&m,&gyro));
     assert(gs_math_apply(&m,&cfg,1300030,0,0,&x,&y));
+    assert(x<0 && y==0);
+
+    // Releasing the console / falling below the sensor gate must stop now.
+    gyro.timestamp_ms=1300040;
+    gyro.wy=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1300040,0,0,&x,&y));
     assert(x==0 && y==0);
 
     // The anti-deadzone value must be applied after EMA filtering, not
