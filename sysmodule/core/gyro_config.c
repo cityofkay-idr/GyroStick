@@ -12,7 +12,7 @@ GyroStickSettings gs_default_settings(void) {
     s.generation=1;s.active=0;s.source=0;
     s.sense_x=24000;s.sense_y=24000;
     s.deadzone_mrad=18;s.smoothing_ms=35;s.delay_ms=0;
-    s.anti_deadzone=1800;s.stick_gate=2300;
+    s.anti_deadzone=1800;s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=70;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     gs_seal_settings(&s);
@@ -38,6 +38,6 @@ void gs_seal_status(GyroStickStatus *s) {
 }
 bool gs_validate_status(const GyroStickStatus *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
-        s->active<=1 && s->source_used<=2 && s->fresh<=1 &&
+        s->active<=1 && s->source_used<=2 && s->fresh<=1 && s->control_mode<=3 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }
