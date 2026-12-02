@@ -29,7 +29,20 @@ jobs:
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             sysmodule/core/pulse.c sysmodule/tests/test_pulse.c \
             -o /tmp/gyrostick-pulse-test
-      - name: Run mapping and pulse tests
+      - name: Compile settings and gyro math tests with UBSan and ASan
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -g \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            sysmodule/core/gyro_config.c sysmodule/tests/test_gyro_config.c \
+            -lm -o /tmp/gs-config-test
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -g \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            sysmodule/core/gyro_config.c sysmodule/core/motion_math.c \
+            sysmodule/tests/test_motion_math.c \
+            -lm -o /tmp/gs-math-test
+      - name: Run mapping, pulse, config and gyro math tests
         run: |
           /tmp/gyrostick-core-test
           /tmp/gyrostick-pulse-test
+          /tmp/gs-config-test
+          /tmp/gs-math-test
