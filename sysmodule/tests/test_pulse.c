@@ -40,4 +40,3 @@ int main(void) {
     puts("PASS: exact ten pulses, 70ms on/off, release-to-rearm, repeat, 10-minute cutoff, clock regression");
     return 0;
 }
-}
