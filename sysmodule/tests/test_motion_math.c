@@ -238,6 +238,74 @@ int main(void) {
     assert(m.mode==3 && x>0 && x<1800);
     assert(fabsf(m.lateral_filtered)<10.0f); // no false sideways nudge
 
-    puts("PASS: stick priority, 1M gyro range, fast turn curve, sideways accelerometer, deadzone, inversion and axes");
+    // v0.8 micro-aim: an extremely slow real turn should not vanish
+    // behind either the sensor deadzone or the game's stick deadzone.
+    gs_math_reset(&m);
+    cfg=gs_default_settings();
+    assert(cfg.deadzone_mrad==3 && cfg.anti_deadzone==4800 &&
+           cfg.lateral_on==0 && cfg.smoothing_ms==12);
+    cfg.sense_x=220000;
+    cfg.sense_y=220000;
+    seal(&cfg);
+    gyro.timestamp_ms=1300000;
+    gyro.wx=0;gyro.wy=0.002f; // below default 3 mrad/s noise gate
+    gyro.ax=0;gyro.ay=0;gyro.az=9.8f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1300000,0,0,&x,&y));
+    assert(x==0 && y==0);
+    gyro.timestamp_ms=1300010;
+    gyro.wy=0.004f; // 0.229 degrees/second, should be detectable
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1300010,0,0,&x,&y));
+    assert(m.mode==3 && x>=4800 && x<6000 && y==0);
+    const int micro_output=x;
+    gyro.timestamp_ms=1300020;
+    gyro.wy=0.009f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1300020,0,0,&x,&y));
+    assert(m.mode==3 && x>micro_output && y==0);
+    // Releasing the console / falling below the sensor gate must stop now.
+    gyro.timestamp_ms=1300030;
+    gyro.wy=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1300030,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // The anti-deadzone value must be applied after EMA filtering, not
+    // multiplied by a tiny angular-speed ramp that returns it below the
+    // game's deadzone. With zero output compensation micro output is tiny.
+    gs_math_reset(&m);
+    cfg.anti_deadzone=0;
+    seal(&cfg);
+    gyro.timestamp_ms=1310000;
+    gyro.wy=0.004f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1310000,0,0,&x,&y));
+    assert(x>0 && x<1500);
+    cfg.anti_deadzone=12800; // user-selectable for games with large deadzone
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,1310000,0,0,&x,&y));
+    assert(x>=12800 && x<14000);
+
+    // Both axes use the same radial minimum (not doubled on diagonals).
+    gs_math_reset(&m);
+    cfg.anti_deadzone=4800;
+    cfg.sense_x=220000;cfg.sense_y=220000;
+    seal(&cfg);
+    gyro.timestamp_ms=1320000;
+    gyro.wy=0.004f;gyro.wx=0.004f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1320000,0,0,&x,&y));
+    assert(x>0 && y<0);
+    const float radial=hypotf((float)x,(float)y);
+    assert(radial>=4800.0f && radial<7500.0f);
+
+    // Physical stick exclusivity is preserved even when micro-aim is active.
+    assert(gs_math_apply(&m,&cfg,1320000,15000,1000,&x,&y));
+    assert(m.mode==1 && x==15000 && y==1000);
+    assert(gs_math_apply(&m,&cfg,1320000,0,0,&x,&y));
+    assert(m.mode==3 && x>0 && y<0);
+
+    puts("PASS: micro-aim at 0.004rad/s, game anti-deadzone, instant stop, diagonal scaling, exclusive physical stick, older motion tests");
     return 0;
 }
