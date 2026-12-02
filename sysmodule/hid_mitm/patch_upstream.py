@@ -200,4 +200,4 @@ replace("build.sh",
 '''build/sm_mitm.o build/mitm_bootstrap.o -Wl,''',
 '''build/sm_mitm.o build/mitm_bootstrap.o build/gyrostick_config.o build/gyrostick_motion_math.o -Wl,''')
 
-print("PATCHED: Joy-Con gyro plus SevenSix fallback, additive aiming and live Tesla settings")
+print("PATCHED: exclusive stick/gyro control with independent speeds and no timeout; live Tesla settings")
