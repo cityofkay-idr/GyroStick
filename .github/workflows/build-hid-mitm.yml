@@ -14,7 +14,29 @@ permissions:
   contents: read
 
 jobs:
+  ring-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream and patch for testing
+        run: |
+          git clone https://github.com/Pianist13r/console-gyro-bridge.git /tmp/gs-upstream
+          git -C /tmp/gs-upstream checkout --detach 4ebc2d8338565ef8a72de9c606e9ac280ba2ace4
+          test "$(git -C /tmp/gs-upstream rev-parse HEAD)" = "4ebc2d8338565ef8a72de9c606e9ac280ba2ace4"
+          python3 sysmodule/hid_mitm/patch_upstream.py /tmp/gs-upstream
+      - name: Test private HID LIFO mutation under ASan/UBSan
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -O1 -g \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -I /tmp/gs-upstream/source \
+            /tmp/gs-upstream/source/ring.cpp \
+            sysmodule/hid_mitm/test_ring_transform.cpp \
+            -o /tmp/gs-ring-test
+          /tmp/gs-ring-test
+
   build:
+    needs: ring-test
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
