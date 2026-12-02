@@ -1,0 +1,44 @@
+name: Build GyroStick NRO
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: devkitpro/devkita64:20260219
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check devkitPro toolchain
+        run: |
+          test -n "$DEVKITPRO"
+          test -d "$DEVKITPRO/libnx"
+          test -d "$DEVKITPRO/devkitA64"
+          echo "DEVKITPRO=$DEVKITPRO"
+
+      - name: Compile homebrew
+        run: make -j2
+
+      - name: Check artifact
+        run: |
+          test -s GyroStick.nro
+          ls -lh GyroStick.nro
+          sha256sum GyroStick.nro
+
+      - name: Upload diagnostic NRO
+        uses: actions/upload-artifact@v4
+        with:
+          name: GyroStick-diagnostic-nro
+          path: GyroStick.nro
+          if-no-files-found: error
+          retention-days: 14
