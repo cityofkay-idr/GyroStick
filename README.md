@@ -2,48 +2,64 @@
 
 Nintendo Switch gyro-to-stick project.
 
-## Current status — dual diagnostic v0.2
+## Current status — logging diagnostic v0.3
 
-Read-only homebrew. **No remapping, no HID interception, no sysmodule installation.**
+**Read-only homebrew.** It does not intercept game HID, emulate controllers, install a system module, or transmit information over the network.
 
-Displays two streams **simultaneously**:
+Displays and **records both motion streams simultaneously**:
 
-1. **Joy-Con / Pro Controller:** SixAxis angular velocity X/Y/Z and sampling number.
-2. **Console-associated SevenSixAxis stream:** fused motion data (fields 3–5) and sampling number, plus initialization result codes and at-rest status.
+- Controller: Joy-Con / Pro Controller SixAxis angular velocity X/Y/Z (rad/s), acceleration, controller style, sample number and availability.
+- Console-associated SevenSixAxis: fused motion array fields \`unk_x18[3..5]\`, sample number, stream initialization/read error codes and "at rest" state.
+- Right-stick X/Y position, relative elapsed milliseconds, and named test phases.
 
-**Important:** The SevenSixAxis stream combines console and controller sensor information. It is *not* guaranteed to be an independent raw console IMU readout. The field mapping is inferred from a community implementation and should be validated experimentally. The console has its own physical IMU, but accessing that data in isolation may require a different method.
+**Important:** SevenSixAxis is *not* a verified isolated raw tablet IMU readout. It combines console/controller motion information. Logging both streams allows us to test whether they react independently, but does not in itself prove the origin of a fused sample.
 
-The official switchbrew SevenSixAxis sample enables VR mode. This diagnostic follows that procedure when starting the stream and restores the mode on normal exit. If a given Homebrew Menu context rejects the request, the error is displayed without installing anything.
+## Build / Download
 
-## Download / Build
+Open [GitHub Actions](https://github.com/cityofkay-idr/GyroStick/actions/workflows/build.yml). Select the newest **successful** Build GyroStick NRO run. Download the **GyroStick-diagnostic-nro** artifact (ZIP), extract \`GyroStick.nro\`.
 
-Open [GitHub Actions](https://github.com/cityofkay-idr/GyroStick/actions/workflows/build.yml). Select the most recent successful **Build GyroStick NRO** run and download its **GyroStick-diagnostic-nro** artifact (ZIP). Extract \`GyroStick.nro\`.
+Build uses devkitPro/devkitA64 and libnx.
 
-The workflow uses devkitPro/devkitA64 and libnx to build an NRO on GitHub. No computer compiler setup is required.
+## Installation
 
-## Install / Test
+Copy \`GyroStick.nro\` to \`sdmc:/switch/GyroStick.nro\` (replacing previous versions), then launch via Homebrew Menu, preferably with full application memory.
 
-1. Copy \`GyroStick.nro\` to \`sdmc:/switch/GyroStick.nro\`.
-2. Launch through Homebrew Menu, preferably using full application memory.
-3. Observe **both** controller and fused-console sections at once.
-4. Rotate the whole console with Joy-Cons attached: record values and whether sample numbers increment.
-5. Detach Joy-Cons and keep them stationary while moving the tablet alone; check whether the SevenSix sample changes (a useful first separation test).
-6. For docked mode, check Joy-Con / Pro Controller; note the docked tablet cannot readily be moved for an isolated sensor test.
-7. Record any displayed error codes if the stream fails.
+The app automatically starts a fresh, uniquely named session file:
 
-Controls: **X** switch Joy-Con side (when dual style is available), **Y** rescan controller, **B** reinitialize fused console stream, **PLUS** exit.
+\`sdmc:/switch/GyroStick/logs/gyro_YYYYMMDD_HHMMSS_000.csv\`
 
-## Known limitations and safeguards
+If the clock is invalid, filenames use \`no_clock\` with a numeric suffix. Existing session files are **never deliberately overwritten**.
 
-- Console SevenSix reports a combined/fused motion stream, not independently proven isolated tablet gyroscope values.
-- Direct gyro readings from the right Joy-Con when attached in Handheld style are limited by the libnx single-handle API; detached JoyDual permits separate handles.
-- A Homebrew Menu instance launched in applet mode may limit some HID/VR calls; if a stream fails, try application-memory launch.
-- VR mode is enabled only during the running diagnostic if the system accepts the request, and normally disabled on exit.
-- All error codes and stale vs updating samples are displayed.
-- The app does not change inputs, install modules, or update firmware.
+- **A:** stop and save the current recording, or start a new file if stopped.
+- **L:** advance the test-phase marker: \`STILL\` → \`BOTH_MOVE\` → \`TABLET_ONLY\` → \`JOYCON_ONLY\` → repeat.
+- **X:** change Joy-Con side where the connected controller style supports it.
+- **Y:** rescan controller.
+- **B:** restart fused console motion stream.
+- **PLUS:** exit normally, flush and close the file.
+
+Recording samples approximately every 50–60 ms (around 17–20 Hz, depending on rendering and filesystem), up to **6000 rows or 2 MiB** per session, whichever comes first (usually around 5 minutes). Flushes at least every 1 second and on phase/event changes. On the screen, the **Log** status and row count indicate whether data is saved. The CSV contains event rows (START, phase changes, reconnection, error-related actions, NORMAL_EXIT) alongside samples. A write failure prints \`WRITE ERROR\` and the numeric error code, and stops recording.
+
+## Suggested test procedure
+
+1. Launch app; see **Log: RECORDING** and increasing **rows**.
+2. **STILL:** keep console + Joy-Cons still for ~10 seconds.
+3. Press **L** → **BOTH_MOVE:** gently rotate the entire handheld console for ~10 seconds.
+4. Detach Joy-Cons; leave them on a table. Press **Y** to rescan, then **L** → **TABLET_ONLY**, and rotate only the tablet for ~10 seconds. If disconnected controls do not let you press buttons, choose the phase *before* detaching.
+5. Press **L** → **JOYCON_ONLY:** hold the tablet still and move only the paired Joy-Con/Pro Controller for ~10 seconds.
+6. Press **PLUS** to close the session.
+7. Use an SD-card reader or USB/FTP homebrew tool to retrieve the file and attach the **CSV** to the ChatGPT conversation. You do not need to copy numbers manually.
+
+If the Homebrew Menu environment prevents SevenSix initialization or SD writes, report the visible hexadecimal / decimal error codes. A single diagnostic run is not proof that this fused stream comes from a separate console sensor.
+
+## Safety
+
+- No network upload; sharing the CSV is a manual decision.
+- No HID hooks, input remapping, sysmodule, firmware updates, or memory patches.
+- Never remove the SD card while the console is writing. Finish with PLUS first.
+- SevenSix VR mode is attempted as in the official libnx sample and restored on normal exit. Abnormal termination may prevent cleanup.
 
 ## References
 
-- [switchbrew libnx hid.h](https://github.com/switchbrew/libnx/blob/master/nx/include/switch/services/hid.h)
-- [Official switch-examples SevenSixAxis](https://github.com/switchbrew/switch-examples/tree/master/hid/sevensixaxis)
-- [Console Gyro Bridge, community field mapping](https://github.com/Pianist13r/console-gyro-bridge)
+- [switchbrew libnx HID](https://github.com/switchbrew/libnx/blob/master/nx/include/switch/services/hid.h)
+- [switchbrew SevenSix example](https://github.com/switchbrew/switch-examples/tree/master/hid/sevensixaxis)
+- [Console Gyro Bridge (community field mapping)](https://github.com/Pianist13r/console-gyro-bridge)
