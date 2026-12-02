@@ -29,25 +29,29 @@ The Console Gyro Bridge is GPL-3.0; if any of its code is copied or adapted,
 the appropriate license and attribution must be included. The current
 `sysmodule/core` is original, independently implemented mapping logic.
 
-## Current implementation — Motion Control v0.7
+## Current implementation — GyroStick v0.8 RU Precision
 
-- The physical right analog stick has absolute priority. While used, both
-  gyro rotation and sideways-acceleration emulation are disabled.
-- When the stick returns to center, motion input takes over immediately by
-  default. No additive blend with physical stick.
-- Stronger independent gyro X/Y sensitivities up to 1,000,000 units/(rad/s),
-  plus nonlinear fast-turn boost (0..300%).
-- Sideways acceleration gestures with gravity baseline removal and normalized
-  g units, adjustable axis X/Y/Z, inversion, deadzone, smoothing and gain.
-  This responds to acceleration, not tracked translation position.
-- Tesla settings are in an included GyroStick.ovl. Opening Tesla requires its
-  own launcher hotkey; ZL+ZR+X **only toggles motion input**.
-- No 10-minute cutoff. Old configuration version 3 is not compatible; new
-  version 4 defaults apply.
-- Host sensor and safety tests use AddressSanitizer/UBSan; the real gyro
-  version must still be validated in-game before calling it hardware proven.
-- Emergency rollback: remove only the GyroStick module's
-  flags/boot2.flag with independent SD card access.
+GyroStick supplies a game-specific private Nintendo HID right-stick view.
+Physical right-stick input is exclusive when moved; otherwise motion from
+native SixAxis/SevenSix gyro drives aim.
 
-For current controls, installation and licensing see
-[hid_mitm/README.md](hid_mitm/README.md).
+v0.8 restores very slow controlled movement by reducing the default
+sensor deadzone from 18 to 3 mrad/s, providing precise 1 mrad/s Tesla
+steps, and applying calibrated game anti-deadzone AFTER smoothing.
+Slow-speed filtering is adaptive (<=8ms even if a longer time constant is
+selected), with an immediate stop below the noise gate.
+
+The overlay has Russian labels and live numeric slider readings.
+Physical stick priority, large gyro gain range, optional lateral acceleration
+and permanent operation without ten-minute timeout are preserved.
+
+The saved settings format remains v4; previously saved configurations will
+not automatically receive new defaults. Use the Russian reset option to
+load new recommended defaults (3 mrad/s sensor gate, game gate 4800,
+12ms smoothing, sideways input OFF). Any analog game's own
+deadzone/maximum speed still determines the last part of the response.
+
+Cross-compiled with sanitizers and integration tests; real-world validation
+of this exact build must still be carried out.
+
+See [hid_mitm/README.md](hid_mitm/README.md) for controls and rollback.
