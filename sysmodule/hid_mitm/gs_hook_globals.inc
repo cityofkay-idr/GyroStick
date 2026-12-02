@@ -45,6 +45,10 @@ void gs_write_status(u64 now_ms) {
     s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
     gs_seal_status(&s);
+    // The root config directory may not exist on a fresh installation.
+    // Creating only its child silently fails with ENOENT, leaving Tesla
+    // permanently at "No status" despite a live in-game HID worker.
+    mkdir("sdmc:/config",0777);
     mkdir("sdmc:/config/gyrostick",0777);
     FILE *f=fopen(GS_STATUS_PATH,"wb");
     if(f){fwrite(&s,1,sizeof(s),f);fclose(f);}
