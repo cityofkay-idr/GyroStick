@@ -1,78 +1,77 @@
-# GyroStick HID MITM — EXPERIMENTAL / DO NOT INSTALL YET
+# GyroStick: right-stick 10-pulse HID interception test
 
-This is an **experimental true HID IPC interception** build derived from
-[Console Gyro Bridge](https://github.com/Pianist13r/console-gyro-bridge),
-pinned to commit \`4ebc2d8338565ef8a72de9c606e9ac280ba2ace4\`.
+**Experimental system module, not yet hardware validated.** The test does
+NOT use the gyroscope. It checks whether the game accepts an altered
+right-analog-stick signal from Atmosphère HID MITM.
 
-It is subject to **GPL-3.0**. The build artifact contains all patched source
-and the GPL license. It does NOT contain a \`boot2.flag\`.
+## What it does
 
-## What this prototype actually does
+- Starts at Atmosphère boot via one empty `boot2.flag`.
+- In a running game, **press ZL + ZR + X** together.
+- On a NEW button press it produces **exactly 10 finite X-positive pulses**:
+  +16000 out of 32767 right-stick range for 70 ms, followed by the original
+  physical stick for 70 ms; repeats ten times (1.4 seconds total).
+- No permanent stick offset or toggle. After the sequence, the normal
+  right-stick input is immediately copied again.
+- Release the combination, then press it again to repeat ten pulses.
+  Holding it continuously does not retrigger.
+- **10-minute limit:** measured monotonically starting with the first hooked
+  game's HID input tick. When the limit expires, test pulses are disabled for
+  the remainder of that boot. The HID proxy process remains alive to avoid
+  breaking an active game's service session; only the injection stops.
+- Physical left stick, buttons, and other right-stick axis are unchanged.
+- This is a proof of interception for Handheld / Player 1 JoyDual / FullKey
+  HID input rings. Different game configurations may not respond.
 
-- Hooks the real \`hid\` service via Atmosphère's SM MITM.
-- Reads the *real* NPAD controller rings and mirrors them into a game-only
-  shared memory view, preserving original button and left-stick state.
-- A **deliberate small constant probe (+6500 X, 0 Y)** can be added to the
-  right stick of player 1 or Handheld in that **copy**.
-- Changes to the sample happen in a validated scratch copy *before atomic
-  publication*. The real system HID shared memory is never changed.
-- At shutdown it re-publishes original right-stick values (passthrough).
-- This proof of interception does **not yet use real gyro for input**. A
-  gyro-to-stick mathematical core exists separately in \`sysmodule/core\`.
-  Hardware SixAxis activation in games without native motion support is
-  still pending, along with its failsafe review.
+The derived MITM and atomic shared-memory copying are adapted from
+[Console Gyro Bridge](https://github.com/Pianist13r/console-gyro-bridge)
+at `4ebc2d8338565ef8a72de9c606e9ac280ba2ace4`, under GNU GPLv3.
+The original software remains credited in the complete generated source.
 
-## Safety controls (test mode)
+## Install (after checking your SD recovery path)
 
-- **Default:** no change to the right stick.
-- **Enable:** hold \`L+R+ZL+ZR+MINUS\` for 1.5 seconds (raw physical inputs).
-- **Kill:** hold \`L+R+ZL+ZR+PLUS\` for 0.8 seconds. This permanently disables
-  the probe until a full reboot and a new one-shot authorization.
-- **Timeout:** irreversible disable at 10 minutes from first hooked game's
-  input-processing tick; the timer cannot be reset by toggling a game.
-- The HID MITM *service process* remains alive after timeout/kill, to avoid
-  invalidating game HID sessions. The probe is removed.
-- A one-shot \`sdmc:/config/gyrostick/arm-once\` is checked and **deleted
-  before the module installs the MITM**. If the console is forcibly restarted,
-  injection cannot automatically re-arm on next boot.
+1. Download the successful GitHub Actions artifact
+   `GYROSTICK-HID-MITM-10-PULSE-TEST` and extract it on Android.
+2. Through ftpd / Total Commander, copy the **contents of the artifact's
+   `atmosphere` folder**, merging with the existing SD `/atmosphere`
+   folder. **Do not overwrite the entire `contents` directory.**
+3. The expected files are:
 
-### Limitations of these protections
+   `/atmosphere/contents/4200000047595354/exefs.nsp`
 
-The 10-minute timer is software, checked by a HID worker. If the worker
-freezes, or the module crashes while holding a stale input ring, the timeout
-or button chord may not execute. Neither is a hard hardware watchdog.
-**Emergency procedure:** hold the console's POWER button approximately
-12 seconds for a forced shutdown; restart in Atmosphère. Because the one-shot
-token was consumed before installing MITM, the module exits without hooking.
-If the next boot fails, remove only
-\`/atmosphere/contents/4200000047595354/flags/boot2.flag\` on the SD card
-from Hekate/SD reader before rebooting.
+   `/atmosphere/contents/4200000047595354/flags/boot2.flag` (empty)
+4. Perform a full Switch reboot into Atmosphère and start a game using the
+   normal right stick. Press `ZL+ZR+X`; watch for ten brief rightward motions.
+   Release all three buttons, press again to repeat if desired.
 
-Do not install multiple HID MITM modules concurrently, such as \`sys-con\`
-or \`Console Gyro Bridge\`. Do not replace any \`atmosphere/contents\` directory.
+No `arm-once`, `disabled` file, extra launcher, GUI, or overlay.
 
-## Installation gate
+## Risks and recovery
 
-**Do not put this artifact on the Switch yet.** A green GitHub Actions compile
-result validates *only build and host tests*, not boot safety or compatibility
-with HOS 22.5.0 / Atmosphère 1.11.2. We need to inspect the build, confirm
-service-list and startup behavior, and prepare explicit rollback instructions
-before first hardware deployment.
+A finite output pulse does not make a **system-wide HID MITM** intrinsically
+safe: if the module crashes or hangs while publishing a sample, the final
+published data may remain stale, and the software 10-minute timer may fail.
+Automatic tests cannot establish runtime compatibility with HOS 22.5.0 and
+Atmosphère 1.11.2. Only install if you know how to access and edit the SD card
+without relying on the running system / ftpd.
 
-Build with \`bash sysmodule/hid_mitm/build_experimental.sh\` in the pinned
-devkitPro environment. The generated directory
-\`sysmodule/hid_mitm/out/package\` contains the compiled exefs and full
-modified corresponding source.
+**To permanently disable:** with independent SD access (Hekate SD or card
+reader), delete **only**
+`/atmosphere/contents/4200000047595354/flags/boot2.flag` then reboot.
+Alternatively remove the entire `4200000047595354` folder. Do not remove
+other modules. A forced shutdown via POWER is a last resort; it does not itself
+guarantee a clean recovery from a crashing boot-time MITM.
 
-## Technical anchors
+Do **not** run simultaneously with any other `hid` MITM (e.g. sys-con or
+Console Gyro Bridge). This is an experimental module, not a verified release.
 
-- Official libnx \`HidNpadCommonState.analog_stick_r\` is the right-stick
-  value in each style-specific HID NPAD ring.
-- \`gyro::mirror_ring\` copies native HID samples with guard validation and
-  republishes a private sequence; GyroStick adds its proof signal to this
-  private scratch state.
-- The targeted rings are Handheld/Player1-JoyDual/Player1-FullKey.
-- Existing module motion fallback is disabled in this experiment so that
-  only original HID sensor requests are forwarded.
+## Internal logic
 
-This design may not work for some games; actual compatibility remains unverified.
+The real HID shared memory is never written. The game's process receives a
+private HID memory view. Original samples are copied with validated guard
+words, the X offset is applied to private sample data during each 70ms ON
+window, and original data are re-published during each OFF window and after
+expiry. The core pulse schedule is tested independently with UBSan/ASan,
+including ten pulses exactly, release-to-retrigger, hold behavior, timeout,
+and monotonic-clock regression. Private-ring mutation has its own
+ASan/UBSan test. The remaining gyro-to-stick mapping code is not enabled.
