@@ -11,12 +11,15 @@ s32 gs_delta_x=0, gs_delta_y=0;
 u64 gs_session_start_ms=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
+bool gs_first_config_read=true;
 u32 gs_source_used=0,gs_last_status_counter=0;
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
        now_ms-gs_cfg_loaded_ms<300) return;
     gs_cfg_loaded_ms=now_ms;
+    const bool first_load=gs_first_config_read;
+    gs_first_config_read=false;
     FILE *f=fopen(GS_CONFIG_PATH,"rb");
     if(!f)return;
     GyroStickSettings input{};
@@ -24,7 +27,6 @@ void gs_load_settings(u64 now_ms) {
     fclose(f);
     if(!ok||!gs_validate_settings(&input))return;
     if(input.generation!=gs_loaded_generation) {
-        const bool first_load=gs_loaded_generation==0;
         gs_loaded_generation=input.generation;
         gs_cfg=input;
         // Never auto-enable gyro when a new boot encounters old saved settings.
