@@ -145,59 +145,82 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     // Gyro rates in rad/s. Accelerometer is measured but not integrated
     // into cursor movement: linear acceleration integration would drift.
+    // Preserve very slow rotation. A tiny input should be rejected by ONE
+    // configurable sensor noise gate only, never attenuated a second time
+    // by the output anti-deadzone mapping.
     float x=sample->wy*(config->invert_x?-1.0f:1.0f);
     float y=sample->wx*(config->invert_y?-1.0f:1.0f);
-    float mag=hypotf(x,y);
+    const float mag=hypotf(x,y);
     const float dead=(float)config->deadzone_mrad/1000.0f;
-    if(mag>dead && mag>0.00001f) {
-        const float scale=(mag-dead)/mag;
-        x*=scale; y*=scale;
+    // Sensor threshold in rad/s. The output game threshold is separate.
+    if(mag<=dead || mag<=0.000001f) {
+        x=y=0;
     } else {
-        x=0; y=0;
+        // Only half of the noise gate is deducted after recognition. The old
+        // code deducted the whole threshold and lost sub-degree aim again.
+        const float scale=(mag-0.5f*dead)/mag;
+        x*=scale;
+        y*=scale;
     }
+
     float boost=1.0f;
     if(m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms) {
         const float dt=(float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f;
         if(dt>0.004f && dt<0.25f) {
-            const float ang_accel=hypotf(x-m->previous_x,y-m->previous_y)/dt;
-            boost+=((float)config->accel_boost/100.0f)*clamp(ang_accel/12.0f,0.0f,1.0f);
+            const float da=hypotf(x-m->previous_x,y-m->previous_y)/dt;
+            boost+=((float)config->accel_boost/100.0f)*clamp(da/12.0f,0.0f,1.0f);
         }
     }
     m->previous_x=x;
     m->previous_y=y;
     m->previous_sample_ms=sample->timestamp_ms;
 
-    // Higher rate -> progressively more gyro gain for fast camera turns.
-    // The output is clamped to real analog-stick bounds, not beyond them.
     const float angular_speed=hypotf(sample->wx,sample->wy);
     const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
     boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
-    float vx=x*(float)config->sense_x*boost;
-    float vy=y*(float)config->sense_y*boost;
+    const float vx=x*(float)config->sense_x*boost;
+    const float vy=y*(float)config->sense_y*boost;
     const float speed=hypotf(x,y);
 
-    // When hands are still, cut the gyro EMA tail immediately. Lateral
-    // acceleration remains independently available below.
-    if(speed<=0.00001f) {
+    // Adapt smoothing to use much less delay at the speeds needed for
+    // pixel-precise aim. At rest, STOP immediately: no EMA afterglow.
+    // Output anti-deadzone MUST be applied AFTER filtering, because fading
+    // the minimum output itself would put it back inside a game's deadzone.
+    if(speed<=0.000001f) {
         m->smoothed_x=m->smoothed_y=0;
         m->filtering=false;
     } else {
-        const float ramp=clamp(speed/0.06f,0.0f,1.0f);
-        vx+=(x/speed)*(float)config->anti_deadzone*ramp;
-        vy+=(y/speed)*(float)config->anti_deadzone*ramp;
         if(!m->filtering || config->smoothing_ms==0) {
             m->smoothed_x=vx;
             m->smoothed_y=vy;
             m->filtering=true;
         } else {
             const uint64_t dt=now>=m->last_calc_ms?now-m->last_calc_ms:0;
-            const float a=clamp(1.0f-expf(-(float)dt/(float)config->smoothing_ms),
-                                0.0f,1.0f);
-            m->smoothed_x+=(vx-m->smoothed_x)*a;
-            m->smoothed_y+=(vy-m->smoothed_y)*a;
+            float tau=(float)config->smoothing_ms;
+            if(angular_speed<0.05f) tau=minf(tau,8.0f);
+            const float alpha=clamp(1.0f-expf(-(float)dt/tau),0.0f,1.0f);
+            m->smoothed_x+=(vx-m->smoothed_x)*alpha;
+            m->smoothed_y+=(vy-m->smoothed_y)*alpha;
         }
     }
     m->last_calc_ms=now;
+
+    // Radial *output* anti-deadzone. Any true gyro movement above the
+    // sensor noise gate starts ABOVE the game's analog-stick deadzone.
+    // The slider must be calibrated for each game: set to the minimum
+    // value at which a very slow turn reliably moves the camera.
+    // Mapping keeps the stick's full-speed limit at 32767 and preserves
+    // fine gradation after the game's own deadzone.
+    float gyro_out_x=m->smoothed_x;
+    float gyro_out_y=m->smoothed_y;
+    const float base_mag=hypotf(gyro_out_x,gyro_out_y);
+    if(base_mag>0.000001f && config->anti_deadzone>0) {
+        const float floor=(float)config->anti_deadzone;
+        const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
+        const float mapped=floor+(32767.0f-floor)*frac;
+        gyro_out_x*=mapped/base_mag;
+        gyro_out_y*=mapped/base_mag;
+    }
 
     // Sideways *translation* acceleration, distinct from angular velocity.
     // Remove the gravity baseline, normalize to g, then apply a deadzone
@@ -236,7 +259,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     m->mode=3;
     // Gyro mode is exclusive. NEVER add to real stick, even in the deadzone.
-    *ox=clamp_stick(m->smoothed_x+sideways);
-    *oy=clamp_stick(m->smoothed_y);
+    *ox=clamp_stick(gyro_out_x+sideways);
+    *oy=clamp_stick(gyro_out_y);
     return true;
 }
