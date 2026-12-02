@@ -7,10 +7,10 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 3U
+#define GS_CONFIG_VERSION 4U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 19U
+#define GS_SETTINGS_FIELDS 26U
 
 typedef struct {
     uint32_t magic;
@@ -19,8 +19,15 @@ typedef struct {
     uint32_t generation;
     uint32_t active;            // applied when overlay saves, hotkey toggles at runtime
     uint32_t source;            // 0=auto; 1=Joy-Con/handheld, 2=console SevenSix
-    uint32_t sense_x;           // gyro stick units per 1rad/s, 100..100000
+    uint32_t sense_x;           // gyro stick units per 1rad/s, 1000..1000000
     uint32_t sense_y;
+    uint32_t gyro_speed_curve_pct; // increasing gyro boost on fast turns 0..300%
+    uint32_t lateral_on;          // 1 = translate accelerometer sideways into aim
+    uint32_t lateral_gain;        // horizontal stick units per 1g, 0..400000
+    uint32_t lateral_deadzone_mg; // lateral acceleration threshold, 0..400 mg
+    uint32_t lateral_axis;        // 0=X, 1=Y, 2=Z, depends on controller
+    uint32_t lateral_invert;      // 0/1
+    uint32_t lateral_smoothing_ms;// acceleration smoothing time, 0..200 ms
     uint32_t deadzone_mrad;     // 0..300 milliradians/s
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
