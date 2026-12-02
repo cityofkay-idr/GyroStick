@@ -57,7 +57,7 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_CONFIG_VERSION 3U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_CONFIG_VERSION 4U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
           grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           grep -q 'gs_load_settings' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
