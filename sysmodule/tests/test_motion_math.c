@@ -215,6 +215,29 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,1100010,0,0,&x,&y));
     assert(x>8000 && y==0);
 
+    // Pure device rotation changes the gravity vector but must not look
+    // like sideways translation. At 1rad/s for 100ms, gravity tilts by 0.1rad.
+    gs_math_reset(&m);
+    cfg.lateral_axis=0;cfg.lateral_invert=0;
+    cfg.lateral_deadzone_mg=50;cfg.lateral_gain=70000;
+    cfg.lateral_smoothing_ms=0;
+    cfg.sense_x=1000;cfg.sense_y=1000;
+    cfg.gyro_speed_curve_pct=0;
+    seal(&cfg);
+    lateral.timestamp_ms=1200000;
+    lateral.wx=0;lateral.wy=0;lateral.wz=0;
+    lateral.ax=0;lateral.ay=0;lateral.az=9.8f;
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1200000,0,0,&x,&y));
+    lateral.timestamp_ms=1200100;
+    lateral.wy=1.0f;
+    lateral.ax=-9.8f*sinf(0.1f);
+    lateral.az=9.8f*cosf(0.1f);
+    assert(gs_math_push(&m,&lateral));
+    assert(gs_math_apply(&m,&cfg,1200100,0,0,&x,&y));
+    assert(m.mode==3 && x>0 && x<1800);
+    assert(fabsf(m.lateral_filtered)<10.0f); // no false sideways nudge
+
     puts("PASS: stick priority, 1M gyro range, fast turn curve, sideways accelerometer, deadzone, inversion and axes");
     return 0;
 }
