@@ -6,6 +6,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==3);
   s.active=1;s.generation++;gs_seal_settings(&s);
   assert(gs_validate_settings(&s));
   unsigned char raw[sizeof(s)];
