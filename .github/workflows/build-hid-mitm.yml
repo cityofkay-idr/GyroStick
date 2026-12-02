@@ -71,3 +71,4 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           include-hidden-files: true
+          include-hidden-files: true
