@@ -1,5 +1,6 @@
 #include "gyro_config.h"
 #include <stddef.h>
+#include <string.h>
 
 static uint32_t fnv1a(const unsigned char *p,size_t n) {
     uint32_t hash=UINT32_C(2166136261);
@@ -20,7 +21,9 @@ GyroStickSettings gs_default_settings(void) {
     s.lateral_invert=0;
     s.lateral_smoothing_ms=35;
     s.deadzone_mrad=3;s.smoothing_ms=12;s.delay_ms=0;
-    s.anti_deadzone=4800;s.stick_gate=800;
+    s.anti_deadzone=4800;s.anti_deadzone_buffer=250;
+    s.deadzone_shape=0;s.orientation_mode=0;s.calibrate_nonce=0;
+    s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     gs_seal_settings(&s);
@@ -39,11 +42,32 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->lateral_deadzone_mg<=400 && s->lateral_axis<=2 &&
        s->lateral_invert<=1 && s->lateral_smoothing_ms<=200 &&
        s->deadzone_mrad<=300 && s->smoothing_ms<=200 && s->delay_ms<=100 &&
-       s->anti_deadzone<=16000 && s->stick_gate>=300 && s->stick_gate<=10300 &&
+       s->anti_deadzone<=32000 && s->anti_deadzone_buffer<=4000 &&
+       s->deadzone_shape<=1 && s->orientation_mode<=2 && s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
+}
+// Preserve existing v0.8 user settings during the v5 format upgrade.
+// v4 had 25 data words followed by FNV1a at offset 100 (104 bytes).
+// New v5 fields are appended before checksum, so the old prefix is exact.
+bool gs_upgrade_v4_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
+    if(!old_data||!output||bytes!=GS_LEGACY_V4_FIELDS*sizeof(uint32_t))return false;
+    uint32_t v4[GS_LEGACY_V4_FIELDS];
+    memcpy(v4,old_data,sizeof(v4));
+    if(v4[0]!=GS_CONFIG_MAGIC || v4[1]!=4 ||
+       v4[2]!=sizeof(v4) ||
+       v4[GS_LEGACY_V4_FIELDS-1]!=fnv1a((const unsigned char*)v4,sizeof(v4)-4))
+        return false;
+    GyroStickSettings upgraded=gs_default_settings();
+    memcpy(&upgraded,v4,offsetof(GyroStickSettings,anti_deadzone_buffer));
+    upgraded.version=GS_CONFIG_VERSION;
+    upgraded.bytes=sizeof(upgraded);
+    gs_seal_settings(&upgraded);
+    if(!gs_validate_settings(&upgraded))return false;
+    *output=upgraded;
+    return true;
 }
 void gs_seal_status(GyroStickStatus *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
@@ -51,5 +75,7 @@ void gs_seal_status(GyroStickStatus *s) {
 bool gs_validate_status(const GyroStickStatus *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
         s->active<=1 && s->source_used<=2 && s->fresh<=1 && s->control_mode<=3 &&
+        s->calibration_state<=2 && s->gyro_mrad<=40000 &&
+        s->virtual_radius<=32767 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }
