@@ -7,10 +7,11 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 4U
+#define GS_CONFIG_VERSION 5U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 26U
+#define GS_SETTINGS_FIELDS 30U
+#define GS_LEGACY_V4_FIELDS 26U
 
 typedef struct {
     uint32_t magic;
@@ -31,13 +32,17 @@ typedef struct {
     uint32_t deadzone_mrad;     // 0..300 milliradians/s
     uint32_t smoothing_ms;      // EMA time constant, 0..200ms
     uint32_t delay_ms;          // input delay, 0..100ms
-    uint32_t anti_deadzone;    // 0..16000, compensates game right-stick threshold
+    uint32_t anti_deadzone;    // 0..32000, compensates game right-stick threshold
     uint32_t stick_gate;        // stick detection threshold (300..10300), gyro OFF above it
     uint32_t stick_gain_pct;    // independent physical stick speed (50..250 %)
     uint32_t stick_release_ms;  // optional release debounce (0=immediate; 0..200 ms)
     uint32_t accel_boost;       // percentage boost from angular acceleration (0..100)
     uint32_t invert_x;
     uint32_t invert_y;
+    uint32_t anti_deadzone_buffer; // 0..4000, margin over game's gate
+    uint32_t deadzone_shape;       // 0=radial(circle), 1=per-axis(square)
+    uint32_t orientation_mode;     // 0=device local, 1=player/adaptive, 2=world gravity
+    uint32_t calibrate_nonce;      // increments on user calibration request
     uint32_t checksum;         // FNV1a over all previous bytes
 } GyroStickSettings;
 
@@ -49,12 +54,16 @@ typedef struct {
     uint32_t fresh;
     uint32_t control_mode;       // 0=idle, 1=stick, 2=stick release wait, 3=gyro
     uint32_t sample_counter;
+    uint32_t calibration_state; // 0=not calibrated, 1=collecting, 2=ready
+    uint32_t gyro_mrad;         // measured magnitude of mapped gyro
+    uint32_t virtual_radius;    // right-stick output magnitude 0..32767
     uint32_t checksum;
 } GyroStickStatus;
 
 GyroStickSettings gs_default_settings(void);
 void gs_seal_settings(GyroStickSettings *);
 bool gs_validate_settings(const GyroStickSettings *);
+bool gs_upgrade_v4_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
 void gs_seal_status(GyroStickStatus *);
 bool gs_validate_status(const GyroStickStatus *);
 #ifdef __cplusplus
