@@ -152,7 +152,9 @@ void HidSharedMemoryEntry::Tick() {
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
     gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);
-    if(!fresh)gs_source_used=0;
+    // Keep last sensor identity across brief gaps. Resetting to zero
+    // on each stale frame discarded gyro calibration at the next sample.
+    // The separate 'fresh' bit tells Tesla whether output is currently live.
     // Rebuild ring on enable/disable; publish original right-stick value after
     // sensor loss, idle/deadzone, toggling off (no test countdown).
     mirror_view(real,false,gs_patch_enabled,gs_patch_enabled!=was_patched);
