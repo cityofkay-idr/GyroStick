@@ -26,6 +26,10 @@ GyroStickSettings gs_default_settings(void) {
     s.lateral_y_on=0;s.lateral_axis_y=2;s.lateral_gain_y=70000;
     s.lateral_deadzone_y_mg=90;s.lateral_invert_y=0;
     s.lateral_smoothing_y_ms=35;s.lateral_mode=0;
+    s.cross_enabled=0;s.cross_x_to_y=100;s.cross_y_to_x=100;
+    s.cursor_enabled=0;s.cursor_button=0;
+    s.cursor_gain_x_pct=75;s.cursor_gain_y_pct=75;
+    s.cursor_fast_pct=0;s.cursor_anti_deadzone=4800;
     s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
@@ -50,7 +54,13 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->lateral_y_on<=1 && s->lateral_axis_y<=2 &&
        s->lateral_gain_y<=400000 && s->lateral_deadzone_y_mg<=400 &&
        s->lateral_invert_y<=1 && s->lateral_smoothing_y_ms<=200 &&
-       s->lateral_mode<=1 && s->stick_gate>=300 && s->stick_gate<=10300 &&
+       s->lateral_mode<=1 && s->cross_enabled<=1 &&
+       s->cross_x_to_y<=200 && s->cross_y_to_x<=200 &&
+       s->cursor_enabled<=1 && s->cursor_button<=5 &&
+       s->cursor_gain_x_pct>=10 && s->cursor_gain_x_pct<=200 &&
+       s->cursor_gain_y_pct>=10 && s->cursor_gain_y_pct<=200 &&
+       s->cursor_fast_pct<=300 && s->cursor_anti_deadzone<=32000 &&
+       s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 &&
@@ -89,6 +99,25 @@ bool gs_upgrade_v5_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     GyroStickSettings upgraded=gs_default_settings();
     // Last v5 data field is calibrate_nonce; its checksum is discarded.
     memcpy(&upgraded,v5,offsetof(GyroStickSettings,lateral_y_on));
+    upgraded.version=GS_CONFIG_VERSION;
+    upgraded.bytes=sizeof(upgraded);
+    gs_seal_settings(&upgraded);
+    if(!gs_validate_settings(&upgraded))return false;
+    *output=upgraded;
+    return true;
+}
+// Last v6 data word is lateral_mode. Preserve the entire validated
+// configuration and initialize only new cursor and cross-axis controls.
+bool gs_upgrade_v6_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
+    if(!old_data||!output||bytes!=GS_LEGACY_V6_FIELDS*sizeof(uint32_t))return false;
+    uint32_t old[GS_LEGACY_V6_FIELDS];
+    memcpy(old,old_data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC || old[1]!=6 ||
+       old[2]!=sizeof(old) ||
+       old[GS_LEGACY_V6_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
+        return false;
+    GyroStickSettings upgraded=gs_default_settings();
+    memcpy(&upgraded,old,offsetof(GyroStickSettings,cross_enabled));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
