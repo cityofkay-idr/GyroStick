@@ -480,6 +480,18 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
     assert(x==0 && y==0);
 
+    // The SAME game deadzone compensation must work with gesture-only
+    // input, not just gyroscope rotation.
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_y_on=1;
+    cfg.lateral_invert_y=0;
+    cfg.anti_deadzone=15000;
+    cfg.anti_deadzone_buffer=200;
+    cfg.deadzone_shape=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>=15200 && y<32767);
+
     // Damped velocity gesture accumulates new samples ONCE. It should
     // not integrate twice if the game reads HID several times per sample.
     gs_math_reset(&m);
