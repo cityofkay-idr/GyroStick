@@ -15,7 +15,7 @@ void HidSharedMemoryEntry::Tick() {
     const bool combo=(physical_buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
     if(combo && !gs_combo_was_down) {
         gs_active=!gs_active;
-        gs_math_reset(&gs_math);
+        gs_math_restart_motion(&gs_math);
     }
     gs_combo_was_down=combo;
 
