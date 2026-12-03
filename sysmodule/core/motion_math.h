@@ -29,9 +29,20 @@ typedef struct {
     bool stick_active;           // exclusive stick ownership
     uint64_t gyro_resume_at_ms;  // stick release debounce deadline
     uint32_t mode;               // 0=idle, 1=stick, 2=wait, 3=gyro
+    // Calibrate stationary gyro bias; do not mistake angular velocity for an absolute angle.
+    float gyro_bias[3];
+    float calibration_sum[3];
+    float yaw_reference_sign;      // stabilize signed yaw across posture changes
+    uint32_t calibration_samples;
+    uint32_t calibration_state;    // 0=not calibrated, 1=collecting, 2=ready
+    bool yaw_reference_valid;
+    uint64_t calibration_first_ms;
+    float last_input_mrad;
+    float last_output_radius;
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);
+void gs_math_request_calibration(GsMotionMath *);
 bool gs_math_push(GsMotionMath *,const GsMotion *);
 bool gs_math_apply(GsMotionMath *, const GyroStickSettings *,
                    uint64_t now_ms,int physical_x,int physical_y,
