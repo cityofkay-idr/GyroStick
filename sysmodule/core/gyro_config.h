@@ -7,10 +7,11 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 6U
+#define GS_CONFIG_VERSION 7U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 37U
+#define GS_SETTINGS_FIELDS 46U
+#define GS_LEGACY_V6_FIELDS 37U
 #define GS_LEGACY_V5_FIELDS 30U
 #define GS_LEGACY_V4_FIELDS 26U
 
@@ -52,6 +53,15 @@ typedef struct {
     uint32_t lateral_invert_y;    // 0/1
     uint32_t lateral_smoothing_y_ms; // 0..200ms
     uint32_t lateral_mode;        // 0=acceleration gesture, 1=damped velocity gesture
+    uint32_t cross_enabled;       // 0/1: compensate gyro X/Y cross-axis leakage
+    uint32_t cross_x_to_y;        // 0..200: subtract (value-100)% X from Y
+    uint32_t cross_y_to_x;        // 0..200: subtract (value-100)% Y from X
+    uint32_t cursor_enabled;      // 0/1: special gyro gain while button held
+    uint32_t cursor_button;       // 0=ZL 1=ZR 2=L 3=R 4=X 5=Y
+    uint32_t cursor_gain_x_pct;   // 10..200%; overrides only gyro contribution
+    uint32_t cursor_gain_y_pct;   // 10..200%
+    uint32_t cursor_fast_pct;     // 0..300; override turn speed acceleration
+    uint32_t cursor_anti_deadzone;// 0..32000; cursor-specific game threshold
     uint32_t checksum;         // FNV1a over all previous bytes
 } GyroStickSettings;
 
@@ -74,6 +84,7 @@ void gs_seal_settings(GyroStickSettings *);
 bool gs_validate_settings(const GyroStickSettings *);
 bool gs_upgrade_v4_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
 bool gs_upgrade_v5_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
+bool gs_upgrade_v6_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
 void gs_seal_status(GyroStickStatus *);
 bool gs_validate_status(const GyroStickStatus *);
 #ifdef __cplusplus
