@@ -1,4 +1,4 @@
-name: Build GyroStick v0.8 RU micro aim + Tesla
+name: Build GyroStick v0.9 adaptive gyro + AD32k
 
 on:
   push:
@@ -57,8 +57,13 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_CONFIG_VERSION 4U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_CONFIG_VERSION 5U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -Fq 'Radial *output* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -q 'gs_upgrade_v4_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
+          grep -q 'gs_math_request_calibration' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -q 'orientation_mode' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -q 'deadzone_shape' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -q 'Порог точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
@@ -71,7 +76,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.8-RU-MICRO-AIM
+          name: GYROSTICK-v0.9-AD32K-ORIENTATION
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
