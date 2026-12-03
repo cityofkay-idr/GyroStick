@@ -429,6 +429,86 @@ int main(void) {
            fabsf(m.gyro_bias[1]-0.006f)<0.00001f);
     assert(m.count==0 && !m.filtering); // no stale gyro motion
 
-    puts("PASS v0.9: AD 32000 margin, square and circular gates, adaptive/world/local orientations, stationary bias calibration, older tests");
+    // v0.10: two independent translations from gravity-compensated linear
+    // acceleration, without needing any rotation of the console.
+    gs_math_reset(&m);
+    cfg=gs_default_settings();
+    cfg.lateral_on=1;
+    cfg.lateral_axis=0;       // side to side follows accelerometer X
+    cfg.lateral_invert=0;
+    cfg.lateral_gain=70000;
+    cfg.lateral_deadzone_mg=50;
+    cfg.lateral_smoothing_ms=0;
+    cfg.lateral_y_on=1;
+    cfg.lateral_axis_y=1;     // forward/backward on raw sensor Y
+    cfg.lateral_invert_y=0;
+    cfg.lateral_gain_y=70000;
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_smoothing_y_ms=0;
+    cfg.lateral_mode=0;
+    cfg.anti_deadzone=0;
+    cfg.smoothing_ms=0;
+    seal(&cfg);
+    GsMotion translation={.timestamp_ms=1800000,.wx=0,.wy=0,.wz=0,
+                          .ax=0,.ay=0,.az=9.8f,.valid=true};
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    translation.timestamp_ms=1800010;
+    translation.ax=1.96f;translation.ay=1.96f; // simultaneous X and Y hand gesture
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x>8000 && y>8000);
+
+    // Full priority for the real stick must suppress BOTH translations.
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,15000,-2000,&x,&y));
+    assert(x==15000 && y==-2000 && m.mode==1);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x>8000 && y>8000 && m.mode==3);
+
+    // Y can be used without X. Inversion and noise gate are independent.
+    cfg.lateral_on=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>8000);
+    cfg.lateral_invert_y=1;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y<(-8000));
+    cfg.lateral_deadzone_y_mg=400;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // Damped velocity gesture accumulates new samples ONCE. It should
+    // not integrate twice if the game reads HID several times per sample.
+    gs_math_reset(&m);
+    cfg.lateral_invert_y=0;
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_mode=1;
+    seal(&cfg);
+    translation.timestamp_ms=1900000;
+    translation.ax=0;translation.ay=0;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    translation.timestamp_ms=1900010;
+    translation.ay=1.96f;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>100);
+    const int pulse_y=y;
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(y==pulse_y); // no repeated integration for an old sample
+    translation.timestamp_ms=1900020;translation.ay=0;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>=0 && y<pulse_y); // short decaying pulse
+    cfg.lateral_y_on=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    puts("Prepared v0.10 tests: 2-axis acceleration, independent controls, physical stick takeover, velocity impulses and old gyro regressions");
     return 0;
 }
