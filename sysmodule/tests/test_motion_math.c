@@ -314,6 +314,117 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,1320000,0,0,&x,&y));
     assert(m.mode==3 && x>0 && y<0);
 
-    puts("PASS: micro-aim at 0.004rad/s, game anti-deadzone, instant stop, diagonal scaling, exclusive physical stick, older motion tests");
+    // Full-range anti-deadzone 32000: a very small gyro signal should
+    // escape a very large game stick deadzone, still bounded to 32767.
+    gs_math_reset(&m);
+    cfg=gs_default_settings();
+    cfg.anti_deadzone=32000;
+    cfg.anti_deadzone_buffer=300;
+    cfg.deadzone_shape=0;
+    cfg.gyro_speed_curve_pct=0;
+    cfg.smoothing_ms=0;
+    cfg.sense_x=24000;
+    cfg.sense_y=24000;
+    cfg.deadzone_mrad=0;
+    seal(&cfg);
+    gyro.timestamp_ms=1400000;
+    gyro.wx=0;gyro.wy=0.004f;gyro.wz=0;
+    gyro.ax=0;gyro.ay=9.8f;gyro.az=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1400000,0,0,&x,&y));
+    assert(x>=32300 && x<=32767 && y==0);
+
+    // Explicit zero stays zero even with the largest possible AD margin.
+    gyro.timestamp_ms=1400010;gyro.wy=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1400010,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // Per-axis AD avoids a circular assumption for games with separate
+    // X/Y stick gates; no Y command if there is no Y gyro signal.
+    gs_math_reset(&m);
+    cfg.deadzone_shape=1;
+    cfg.anti_deadzone=18000;
+    cfg.anti_deadzone_buffer=400;
+    seal(&cfg);
+    gyro.timestamp_ms=1500000;
+    gyro.wx=0;gyro.wy=0.004f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1500000,0,0,&x,&y));
+    assert(x>=18400 && x<32767 && y==0);
+    gyro.timestamp_ms=1500010;gyro.wx=0.004f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1500010,0,0,&x,&y));
+    assert(x>=18400 && y<=-18400);
+
+    // Adaptive player-space: yaw can use controller Z rotation when the
+    // device lies flat, while original local-space mapping cannot.
+    gs_math_reset(&m);
+    cfg.deadzone_shape=0;
+    cfg.anti_deadzone=0;
+    cfg.anti_deadzone_buffer=0;
+    cfg.orientation_mode=1;
+    cfg.sense_x=24000;cfg.sense_y=24000;
+    seal(&cfg);
+    gyro.timestamp_ms=1600000;
+    gyro.wx=0;gyro.wy=0;gyro.wz=0.20f;
+    gyro.ax=0;gyro.ay=0;gyro.az=9.8f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1600000,0,0,&x,&y));
+    assert(x>=4700 && x<=4900 && y==0);
+    cfg.orientation_mode=2;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,1600000,0,0,&x,&y));
+    assert(x>=4700 && x<=4900 && y==0);
+    cfg.orientation_mode=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,1600000,0,0,&x,&y));
+    assert(x==0 && y==0);
+    // Upright device: adaptive uses original local Y gyro axis.
+    gs_math_reset(&m);
+    cfg.orientation_mode=1;
+    seal(&cfg);
+    gyro.timestamp_ms=1610000;
+    gyro.wy=0.20f;gyro.wz=0;
+    gyro.ay=9.8f;gyro.az=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1610000,0,0,&x,&y));
+    assert(x>=4700 && x<=4900 && y==0);
+
+    // Manual calibration samples must be stable; movement resets collection.
+    gs_math_reset(&m);
+    cfg.orientation_mode=0;
+    cfg.deadzone_mrad=0;
+    cfg.sense_x=220000;
+    seal(&cfg);
+    gs_math_request_calibration(&m);
+    assert(m.calibration_state==1);
+    for(unsigned i=0;i<17;i++) {
+        gyro.timestamp_ms=1700000+i*10;
+        gyro.wy=0.006f;gyro.wx=0.001f;gyro.wz=0.002f;
+        gyro.ay=9.8f;gyro.az=0;
+        assert(gs_math_push(&m,&gyro));
+        assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,0,0,&x,&y));
+        assert(x==0 && y==0);
+    }
+    gyro.timestamp_ms+=10;
+    gyro.wy=0.15f; // not stationary: restart bias estimate
+    assert(gs_math_push(&m,&gyro));
+    assert(m.calibration_samples==0 && m.calibration_state==1);
+    for(unsigned i=0;i<40;i++) {
+        gyro.timestamp_ms=1710000+i*10;
+        gyro.wy=0.006f;gyro.wx=0.001f;gyro.wz=0.002f;
+        assert(gs_math_push(&m,&gyro));
+    }
+    assert(m.calibration_state==2);
+    assert(fabsf(m.gyro_bias[1]-0.006f)<0.00001f);
+    assert(gs_math_apply(&m,&cfg,1710390,0,0,&x,&y));
+    assert(x==0 && y==0); // detected sensor bias is removed
+    gyro.timestamp_ms=1710400;gyro.wy=0.016f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,1710400,0,0,&x,&y));
+    assert(x>0 && y==0); // actual motion beyond calibrated bias
+
+    puts("PASS v0.9: AD 32000 margin, square and circular gates, adaptive/world/local orientations, stationary bias calibration, older tests");
     return 0;
 }
