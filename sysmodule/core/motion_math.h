@@ -42,6 +42,7 @@ typedef struct {
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);
+void gs_math_restart_motion(GsMotionMath *); // retains completed calibration
 void gs_math_request_calibration(GsMotionMath *);
 bool gs_math_push(GsMotionMath *,const GsMotion *);
 bool gs_math_apply(GsMotionMath *, const GyroStickSettings *,
