@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==6);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==7);
   assert(s.sense_x>100000 && s.lateral_on==0 && s.lateral_gain>0);
   assert(s.deadzone_mrad==3 && s.anti_deadzone==4800 && s.smoothing_ms==12);
   assert(s.anti_deadzone_buffer==250 && s.orientation_mode==0 &&
@@ -46,6 +46,41 @@ int main(void) {
   s=gs_default_settings();
   s.lateral_mode=2;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
   s=gs_default_settings();
+
+  // v7 controls are disabled by default, with independent cursor values.
+  GyroStickSettings v7=gs_default_settings();
+  assert(v7.cross_enabled==0 && v7.cross_x_to_y==100 &&
+         v7.cross_y_to_x==100 && v7.cursor_enabled==0);
+  assert(v7.cursor_button==0 && v7.cursor_gain_x_pct==75 &&
+         v7.cursor_gain_y_pct==75 && v7.cursor_fast_pct==0);
+  v7.cross_x_to_y=201;gs_seal_settings(&v7);assert(!gs_validate_settings(&v7));
+  v7=gs_default_settings();
+  v7.cursor_button=6;gs_seal_settings(&v7);assert(!gs_validate_settings(&v7));
+  v7=gs_default_settings();
+  v7.cursor_gain_x_pct=9;gs_seal_settings(&v7);assert(!gs_validate_settings(&v7));
+  v7=gs_default_settings();
+
+  // v6 (36 data words plus checksum) must preserve existing translation.
+  v7.lateral_y_on=1;
+  v7.lateral_axis_y=1;
+  v7.lateral_gain_y=150000;
+  v7.anti_deadzone=14200;
+  v7.generation=88;
+  uint32_t legacy_v6[GS_LEGACY_V6_FIELDS]={0};
+  memcpy(legacy_v6,&v7,sizeof(legacy_v6)-4);
+  legacy_v6[1]=6;
+  legacy_v6[2]=sizeof(legacy_v6);
+  legacy_v6[GS_LEGACY_V6_FIELDS-1]=fnv1a_test(
+      (const unsigned char *)legacy_v6,sizeof(legacy_v6)-4);
+  GyroStickSettings upgraded_v6={0};
+  assert(gs_upgrade_v6_settings(legacy_v6,sizeof(legacy_v6),&upgraded_v6));
+  assert(gs_validate_settings(&upgraded_v6));
+  assert(upgraded_v6.lateral_y_on==1 && upgraded_v6.lateral_axis_y==1);
+  assert(upgraded_v6.lateral_gain_y==150000 &&
+         upgraded_v6.anti_deadzone==14200 && upgraded_v6.generation==88);
+  assert(upgraded_v6.cross_enabled==0 && upgraded_v6.cursor_enabled==0);
+  legacy_v6[11]^=1;
+  assert(!gs_upgrade_v6_settings(legacy_v6,sizeof(legacy_v6),&upgraded_v6));
 
   // Preserve the last v5 29 data fields; migrate only new v6 controls.
   GyroStickSettings saved_v5=gs_default_settings();
