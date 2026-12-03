@@ -10,6 +10,15 @@ static int32_t clamp_stick(float v) {
     return (int32_t)lroundf(clamp(v,-32767.0f,32767.0f));
 }
 void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
+void gs_math_request_calibration(GsMotionMath *m) {
+    if(!m)return;
+    m->calibration_state=1;
+    m->calibration_samples=0;
+    m->calibration_first_ms=0;
+    m->calibration_sum[0]=m->calibration_sum[1]=m->calibration_sum[2]=0;
+    m->filtering=false;
+    m->smoothed_x=m->smoothed_y=0;
+}
 bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     if(!m||!v||!v->valid||(!isfinite(v->wx))||(!isfinite(v->wy))||
        !isfinite(v->wz)||!isfinite(v->ax)||!isfinite(v->ay)||!isfinite(v->az)||
@@ -19,6 +28,35 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     m->samples[m->next]=*v;
     m->next=(m->next+1)%GS_MOTION_BUFFER;
     if(m->count<GS_MOTION_BUFFER)m->count++;
+    // Explicit calibration is valid ONLY when the player holds the
+    // console completely still. Reject hand motion instead of learning
+    // an intentional aiming movement as a gyro offset.
+    if(m->calibration_state==1) {
+        const float velocity=hypotf(hypotf(v->wx,v->wy),v->wz);
+        const float accel=sqrtf(v->ax*v->ax+v->ay*v->ay+v->az*v->az);
+        const bool gravity_ok=!m->gravity_valid || m->gravity_norm<0.15f ||
+                fabsf(accel-m->gravity_norm)<m->gravity_norm*0.08f;
+        if(velocity<0.035f && gravity_ok) {
+            if(!m->calibration_samples)m->calibration_first_ms=v->timestamp_ms;
+            m->calibration_sum[0]+=v->wx;
+            m->calibration_sum[1]+=v->wy;
+            m->calibration_sum[2]+=v->wz;
+            m->calibration_samples++;
+            if(m->calibration_samples>=32 &&
+               v->timestamp_ms-m->calibration_first_ms>=250) {
+                const float inv=1.0f/(float)m->calibration_samples;
+                for(int k=0;k<3;k++)
+                    m->gyro_bias[k]=m->calibration_sum[k]*inv;
+                m->calibration_state=2;
+                m->yaw_reference_valid=false;
+                m->filtering=false;
+            }
+        } else {
+            m->calibration_samples=0;
+            m->calibration_first_ms=0;
+            m->calibration_sum[0]=m->calibration_sum[1]=m->calibration_sum[2]=0;
+        }
+    }
     // Integrate gyro orientation to predict how gravity rotates in sensor
     // coordinates. Then slowly correct from accelerometer; this separates
     // sideways acceleration from deliberate console tilt much better than
@@ -75,6 +113,9 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         return false;
     }
     const float physical_mag=hypotf((float)px,(float)py);
+    m->last_output_radius=physical_mag;
+    m->last_input_mrad=0;
+
     const float engage=(float)config->stick_gate;
     const float release=engage*0.60f; // hysteresis prevents jitter at the border
 
@@ -107,6 +148,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             const float gain=(float)config->stick_gain_pct/100.0f;
             *ox=clamp_stick((float)px*gain);
             *oy=clamp_stick((float)py*gain);
+            m->last_output_radius=hypotf((float)*ox,(float)*oy);
             return true; // physical stick speed works without any gyro stream
         }
         m->stick_active=false;
@@ -116,6 +158,14 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->previous_sample_ms=0;
         m->lateral_filtered=0;
         m->lateral_last_calc_ms=0;
+    }
+    // Calibration is a stationary gyro-bias measurement, not a home-position
+    // angle: angular velocity has no absolute reference to re-center.
+    if(m->calibration_state==1) {
+        m->mode=3;
+        m->last_output_radius=0;
+        *ox=*oy=0;
+        return true;
     }
     // After the stick is released, only gyroscope commands the output.
     // Tiny stick noise below takeover threshold is intentionally ignored.
@@ -148,9 +198,35 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     // Preserve very slow rotation. A tiny input should be rejected by ONE
     // configurable sensor noise gate only, never attenuated a second time
     // by the output anti-deadzone mapping.
-    float x=sample->wy*(config->invert_x?-1.0f:1.0f);
-    float y=sample->wx*(config->invert_y?-1.0f:1.0f);
+    const float wx=sample->wx-m->gyro_bias[0];
+    const float wy=sample->wy-m->gyro_bias[1];
+    const float wz=sample->wz-m->gyro_bias[2];
+    float horizontal=wy;
+    // Adaptive (player-space) and gravity-aligned (world-space) options.
+    // Preserve the original local Y->camera-X mapping as mode 0.
+    // World gravity resolves yaw/roll according to console posture.
+    if(config->orientation_mode && m->gravity_valid &&
+       m->gravity_norm>0.15f) {
+        const float gy=m->gravity_ref[1]/m->gravity_norm;
+        const float gz=m->gravity_ref[2]/m->gravity_norm;
+        const float yz=hypotf(gy,gz);
+        if(yz>0.20f) {
+            if(!m->yaw_reference_valid) {
+                const float dominant=fabsf(gy)>fabsf(gz)?gy:gz;
+                m->yaw_reference_sign=dominant<0?-1.0f:1.0f;
+                m->yaw_reference_valid=true;
+            }
+            const float world_yaw=(wy*gy+wz*gz)/yz;
+            const float magnitude=hypotf(wy,wz);
+            horizontal=m->yaw_reference_sign*(config->orientation_mode==1
+                ?copysignf(minf(fabsf(world_yaw)*1.8f,magnitude),world_yaw)
+                :world_yaw);
+        }
+    }
+    float x=horizontal*(config->invert_x?-1.0f:1.0f);
+    float y=wx*(config->invert_y?-1.0f:1.0f);
     const float mag=hypotf(x,y);
+    m->last_input_mrad=mag*1000.0f;
     const float dead=(float)config->deadzone_mrad/1000.0f;
     // Sensor threshold in rad/s. The output game threshold is separate.
     if(mag<=dead || mag<=0.000001f) {
@@ -175,7 +251,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     m->previous_y=y;
     m->previous_sample_ms=sample->timestamp_ms;
 
-    const float angular_speed=hypotf(sample->wx,sample->wy);
+    const float angular_speed=hypotf(horizontal,wx);
     const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
     boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
     const float vx=x*(float)config->sense_x*boost;
@@ -215,11 +291,28 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     float gyro_out_y=m->smoothed_y;
     const float base_mag=hypotf(gyro_out_x,gyro_out_y);
     if(base_mag>0.000001f && config->anti_deadzone>0) {
-        const float floor=(float)config->anti_deadzone;
-        const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
-        const float mapped=floor+(32767.0f-floor)*frac;
-        gyro_out_x*=mapped/base_mag;
-        gyro_out_y*=mapped/base_mag;
+        // User sets the center radius; buffer is the small extra margin
+        // beyond the game's hard edge. Both are stick units, NOT pixels.
+        const float floor=minf(32600.0f,
+            (float)config->anti_deadzone+(float)config->anti_deadzone_buffer);
+        if(config->deadzone_shape==0) {
+            // Circular game deadzone: map the stick radius, preserve angle.
+            const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
+            const float mapped=floor+(32767.0f-floor)*frac;
+            gyro_out_x*=mapped/base_mag;
+            gyro_out_y*=mapped/base_mag;
+        } else {
+            // Some games gate X and Y separately (square deadzones).
+            // Preserve precise zero on axes with no gyro input.
+            if(fabsf(gyro_out_x)>0.000001f)
+                gyro_out_x=copysignf(
+                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_x)/32767.0f,0,1),
+                    gyro_out_x);
+            if(fabsf(gyro_out_y)>0.000001f)
+                gyro_out_y=copysignf(
+                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_y)/32767.0f,0,1),
+                    gyro_out_y);
+        }
     }
 
     // Sideways *translation* acceleration, distinct from angular velocity.
@@ -261,5 +354,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     // Gyro mode is exclusive. NEVER add to real stick, even in the deadzone.
     *ox=clamp_stick(gyro_out_x+sideways);
     *oy=clamp_stick(gyro_out_y);
+    m->last_output_radius=minf(32767.0f,hypotf((float)*ox,(float)*oy));
     return true;
 }
