@@ -319,40 +319,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     m->last_calc_ms=now;
 
-    // Radial *output* anti-deadzone. Any true gyro movement above the
-    // sensor noise gate starts ABOVE the game's analog-stick deadzone.
-    // The slider must be calibrated for each game: set to the minimum
-    // value at which a very slow turn reliably moves the camera.
-    // Mapping keeps the stick's full-speed limit at 32767 and preserves
-    // fine gradation after the game's own deadzone.
-    float gyro_out_x=m->smoothed_x;
-    float gyro_out_y=m->smoothed_y;
-    const float base_mag=hypotf(gyro_out_x,gyro_out_y);
-    if(base_mag>0.000001f && config->anti_deadzone>0) {
-        // User sets the center radius; buffer is the small extra margin
-        // beyond the game's hard edge. Both are stick units, NOT pixels.
-        const float floor=minf(32600.0f,
-            (float)config->anti_deadzone+(float)config->anti_deadzone_buffer);
-        if(config->deadzone_shape==0) {
-            // Circular game deadzone: map the stick radius, preserve angle.
-            const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
-            const float mapped=floor+(32767.0f-floor)*frac;
-            gyro_out_x*=mapped/base_mag;
-            gyro_out_y*=mapped/base_mag;
-        } else {
-            // Some games gate X and Y separately (square deadzones).
-            // Preserve precise zero on axes with no gyro input.
-            if(fabsf(gyro_out_x)>0.000001f)
-                gyro_out_x=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_x)/32767.0f,0,1),
-                    gyro_out_x);
-            if(fabsf(gyro_out_y)>0.000001f)
-                gyro_out_y=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_y)/32767.0f,0,1),
-                    gyro_out_y);
-        }
-    }
-
     // Two independent accelerometer-based translation *gestures*.
     // A 6-axis IMU can detect acceleration and approximate short velocity
     // impulses; it cannot provide accurate absolute position or travel in cm.
@@ -444,9 +410,38 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         *last[k]=now;
     }
     m->mode=3;
-    // Gyro mode is exclusive. NEVER add to real stick, even in the deadzone.
-    *ox=clamp_stick(gyro_out_x+m->lateral_filtered);
-    *oy=clamp_stick(gyro_out_y+m->lateral_filtered_y);
+    // First combine gyroscope and gesture movement in the right-stick
+    // coordinate plane, then compensate the game deadzone ONCE.
+    // Otherwise an accelerometer-only gesture may still be lost inside
+    // the game stick deadzone (the previous AD affected gyro only).
+    float output_x=m->smoothed_x+m->lateral_filtered;
+    float output_y=m->smoothed_y+m->lateral_filtered_y;
+    const float base_mag=hypotf(output_x,output_y);
+    if(base_mag>0.000001f && config->anti_deadzone>0) {
+        // The buffer moves just beyond the game's hard threshold,
+        // while preserving angular direction and the output's full range.
+        const float floor=minf(32600.0f,
+            (float)config->anti_deadzone+(float)config->anti_deadzone_buffer);
+        if(config->deadzone_shape==0) {
+            const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
+            const float mapped=floor+(32767.0f-floor)*frac;
+            output_x*=mapped/base_mag;
+            output_y*=mapped/base_mag;
+        } else {
+            // Independent thresholds for games with square deadzones.
+            if(fabsf(output_x)>0.000001f)
+                output_x=copysignf(
+                    floor+(32767.0f-floor)*clamp(fabsf(output_x)/32767.0f,0,1),
+                    output_x);
+            if(fabsf(output_y)>0.000001f)
+                output_y=copysignf(
+                    floor+(32767.0f-floor)*clamp(fabsf(output_y)/32767.0f,0,1),
+                    output_y);
+        }
+    }
+    // Gyro/gesture mode is exclusive. Never mix with physical stick.
+    *ox=clamp_stick(output_x);
+    *oy=clamp_stick(output_y);
     m->last_output_radius=minf(32767.0f,hypotf((float)*ox,(float)*oy));
     return true;
 }
