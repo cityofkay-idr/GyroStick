@@ -299,13 +299,13 @@ public:
             cfg.cross_enabled=v;save_cfg();
         });
         list->addItem(cross);
-        slider(list,"Увод X → Y","CX",cfg.cross_x_to_y/5,
-               [](u8 i){write_field(cfg.cross_x_to_y,i*5);},
-               [](u8 i){return cross_string(i*5);},
+        slider(list,"Увод X → Y","CX",(cfg.cross_x_to_y-50)/5,
+               [](u8 i){write_field(cfg.cross_x_to_y,50+i*5);},
+               [](u8 i){return cross_string(50+i*5);},
                cross_string(cfg.cross_x_to_y));
-        slider(list,"Увод Y → X","CY",cfg.cross_y_to_x/5,
-               [](u8 i){write_field(cfg.cross_y_to_x,i*5);},
-               [](u8 i){return cross_string(i*5);},
+        slider(list,"Увод Y → X","CY",(cfg.cross_y_to_x-50)/5,
+               [](u8 i){write_field(cfg.cross_y_to_x,50+i*5);},
+               [](u8 i){return cross_string(50+i*5);},
                cross_string(cfg.cross_y_to_x));
         list->addItem(new tsl::elm::CategoryHeader(
             "0% = без коррекции; проверьте по следу"));
