@@ -169,6 +169,10 @@ void HidSharedMemoryEntry::Tick() {
             if(effective.sense_y>1000000)effective.sense_y=1000000;
             effective.gyro_speed_curve_pct=gs_cfg.cursor_fast_pct;
             effective.anti_deadzone=gs_cfg.cursor_anti_deadzone;
+            // The independent per-axis anti-deadzone can snap a tiny
+            // parasitic vertical signal to a large Y output. For cursor
+            // aiming use the gentler circular gate by default.
+            effective.deadzone_shape=0;
             // Disable angular *acceleration* spikes in cursor mode.
             // Only the velocity-based curve remains configurable.
             effective.accel_boost=0;
