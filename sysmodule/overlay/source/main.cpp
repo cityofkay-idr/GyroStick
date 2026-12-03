@@ -23,7 +23,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v4_settings(&temp,static_cast<uint32_t>(bytes),&upgraded)){
         cfg=upgraded;return true;
     }
@@ -110,7 +111,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v4_settings(&value,static_cast<uint32_t>(bytes),&migrated)))
             return false;
         value=migrated;
@@ -122,6 +124,14 @@ bool read_profile(unsigned slot) {
     cfg=value;
     if(!save_cfg()){cfg=previous;return false;}
     return true;
+}
+std::string cursor_button_string(unsigned v) {
+    static const char *names[]={"ZL","ZR","L","R","X","Y"};
+    return v<6?names[v]:"ZL";
+}
+std::string cross_string(unsigned n) {
+    const int val=(int)n-100;
+    return (val>0?"+":"")+std::to_string(val)+"%";
 }
 std::string gesture_string(unsigned mode) {
     return mode==0?"Ускорение":"Импульс";
@@ -281,6 +291,70 @@ public:
                [](u8 i){write_field(cfg.accel_boost,i*5);},
                [](u8 i){return std::to_string(i*5)+"%";},
                std::to_string(cfg.accel_boost)+"%");
+
+        list->addItem(new tsl::elm::CategoryHeader("КОМПЕНСАЦИЯ ОСЕЙ"));
+        auto *cross=new tsl::elm::ToggleListItem(
+            "Убирать перекрёстный увод",cfg.cross_enabled!=0);
+        cross->setStateChangedListener([](bool v){
+            cfg.cross_enabled=v;save_cfg();
+        });
+        list->addItem(cross);
+        slider(list,"Увод X → Y","CX",cfg.cross_x_to_y/5,
+               [](u8 i){write_field(cfg.cross_x_to_y,i*5);},
+               [](u8 i){return cross_string(i*5);},
+               cross_string(cfg.cross_x_to_y));
+        slider(list,"Увод Y → X","CY",cfg.cross_y_to_x/5,
+               [](u8 i){write_field(cfg.cross_y_to_x,i*5);},
+               [](u8 i){return cross_string(i*5);},
+               cross_string(cfg.cross_y_to_x));
+        list->addItem(new tsl::elm::CategoryHeader(
+            "0% = без коррекции; проверьте по следу"));
+
+        list->addItem(new tsl::elm::CategoryHeader("РЕЖИМ КУРСОРА ПО КНОПКЕ"));
+        auto *cursor=new tsl::elm::ToggleListItem(
+            "Другие настройки по кнопке",cfg.cursor_enabled!=0);
+        cursor->setStateChangedListener([](bool v){cfg.cursor_enabled=v;save_cfg();});
+        list->addItem(cursor);
+        auto *cursor_key=new tsl::elm::ListItem(
+            "Удерживаемая кнопка",cursor_button_string(cfg.cursor_button));
+        cursor_key->setClickListener([cursor_key](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            cfg.cursor_button=(cfg.cursor_button+1)%6;
+            cursor_key->setValue(cursor_button_string(cfg.cursor_button));
+            save_cfg();return true;
+        });
+        list->addItem(cursor_key);
+        slider(list,"Курсор: скорость X","PX",
+               (cfg.cursor_gain_x_pct-10)/9,
+               [](u8 i){write_field(cfg.cursor_gain_x_pct,10+i*9);},
+               [](u8 i){return std::to_string(10+i*9)+"%";},
+               std::to_string(cfg.cursor_gain_x_pct)+"%");
+        slider(list,"Курсор: скорость Y","PY",
+               (cfg.cursor_gain_y_pct-10)/9,
+               [](u8 i){write_field(cfg.cursor_gain_y_pct,10+i*9);},
+               [](u8 i){return std::to_string(10+i*9)+"%";},
+               std::to_string(cfg.cursor_gain_y_pct)+"%");
+        slider(list,"Курсор: быстрый поворот","PF",
+               cfg.cursor_fast_pct/15,
+               [](u8 i){write_field(cfg.cursor_fast_pct,i*15);},
+               [](u8 i){return std::to_string(i*15)+"%";},
+               std::to_string(cfg.cursor_fast_pct)+"%");
+        slider(list,"Курсор: порог грубо","PA",
+               cfg.cursor_anti_deadzone/1600,
+               [](u8 i){write_field(cfg.cursor_anti_deadzone,
+                   (uint32_t)std::min(32000u,(uint32_t)i*1600u+
+                                              cfg.cursor_anti_deadzone%1600u));},
+               [](u8 i){return std::to_string(i*1600);},
+               std::to_string(cfg.cursor_anti_deadzone/1600*1600));
+        slider(list,"Курсор: порог точно","PB",
+               (cfg.cursor_anti_deadzone%1600)/80,
+               [](u8 i){write_field(cfg.cursor_anti_deadzone,
+                   (uint32_t)std::min(32000u,
+                       cfg.cursor_anti_deadzone/1600u*1600u+(uint32_t)i*80u));},
+               [](u8 i){return std::to_string(i*80);},
+               std::to_string(cfg.cursor_anti_deadzone%1600));
+        list->addItem(new tsl::elm::CategoryHeader(
+            "Обычные настройки не меняются"));
 
         list->addItem(new tsl::elm::CategoryHeader("ПЕРЕМЕЩЕНИЕ ПРИСТАВКИ — X/Y"));
         auto *side=new tsl::elm::ToggleListItem("Перемещение влево/вправо",cfg.lateral_on!=0);
