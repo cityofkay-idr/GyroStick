@@ -56,9 +56,9 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->invert_x<=1 && s->invert_y<=1 &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
-// Preserve existing v0.8 user settings during the v5 format upgrade.
-// v4 had 25 data words followed by FNV1a at offset 100 (104 bytes).
-// New v5 fields are appended before checksum, so the old prefix is exact.
+// Preserve v4/v5 saved user settings during the v6 format upgrade.
+// v4 had 25 data words + checksum (104 bytes); v5 had 29 data words +
+// checksum (120 bytes). Appended v6 fields start after the v5 prefix.
 bool gs_upgrade_v4_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
     if(!old_data||!output||bytes!=GS_LEGACY_V4_FIELDS*sizeof(uint32_t))return false;
     uint32_t v4[GS_LEGACY_V4_FIELDS];
