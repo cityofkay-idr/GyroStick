@@ -263,6 +263,18 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     float x=horizontal*(config->invert_x?-1.0f:1.0f);
     float y=wx*(config->invert_y?-1.0f:1.0f);
+    if(config->cross_enabled) {
+        // Independent linear cross-axis compensation. Always use originals
+        // for BOTH corrections (no order-dependent feedback), and never
+        // apply the correction to accelerator/gesture inputs.
+        // User calibration: sweep strictly X, adjust X->Y until Y stays
+        // near zero; then repeat strictly Y for Y->X.
+        const float x0=x,y0=y;
+        const float xy=((int)config->cross_x_to_y-100)/100.0f;
+        const float yx=((int)config->cross_y_to_x-100)/100.0f;
+        x=x0-yx*y0;
+        y=y0-xy*x0;
+    }
     const float mag=hypotf(x,y);
     m->last_input_mrad=mag*1000.0f;
     const float dead=(float)config->deadzone_mrad/1000.0f;
