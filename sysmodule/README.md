@@ -29,6 +29,21 @@ The Console Gyro Bridge is GPL-3.0; if any of its code is copied or adapted,
 the appropriate license and attribution must be included. The current
 `sysmodule/core` is original, independently implemented mapping logic.
 
+## Current implementation — GyroStick v0.9 (experimental)
+
+New controls: game stick anti-deadzone 0..32000 with 80-unit fine steps,
+extra threshold margin, circular/per-axis response modes, dynamic
+gravity-adaptive yaw mapping, stationary gyro offset calibration and
+live sensor/virtual-stick telemetry. Previous v4 settings are migrated
+and physical right-stick priority is unchanged. Local orientation
+remains the default until testing confirms adaptive behavior for a
+particular console orientation.
+
+**The current version is not yet verified on hardware.** It is an
+experimental build and the v0.8 files should be kept as a fallback.
+See [hid_mitm/README.md](hid_mitm/README.md) for full controls,
+calibration instructions, limitations, and uninstall/rollback procedure.
+
 ## Current implementation — GyroStick v0.8 RU Precision
 
 GyroStick supplies a game-specific private Nintendo HID right-stick view.
