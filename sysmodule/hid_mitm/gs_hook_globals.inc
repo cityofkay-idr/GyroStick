@@ -26,7 +26,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
             return;
         input=converted;
