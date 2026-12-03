@@ -186,8 +186,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->filtering=false; // no stale velocity / EMA tail from before stick use
         m->last_calc_ms=0;
         m->previous_sample_ms=0;
-        m->lateral_filtered=0;
-        m->lateral_last_calc_ms=0;
+        m->lateral_filtered=m->lateral_filtered_y=0;
+        m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
+        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+        m->lateral_last_sample_ms=0;
     }
     // Calibration is a stationary gyro-bias measurement, not a home-position
     // angle: angular velocity has no absolute reference to re-center.
