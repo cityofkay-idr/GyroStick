@@ -521,6 +521,54 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
     assert(x==0 && y==0);
 
+    // Cross-axis correction: constant leakage during horizontal yaw
+    // should be removed by a user-calibrated X->Y coefficient.
+    gs_math_reset(&m);
+    cfg=gs_default_settings();
+    cfg.deadzone_mrad=0;
+    cfg.anti_deadzone=0;
+    cfg.smoothing_ms=0;
+    cfg.gyro_speed_curve_pct=0;
+    cfg.sense_x=24000;cfg.sense_y=24000;
+    cfg.lateral_on=0;cfg.lateral_y_on=0;
+    cfg.orientation_mode=0;
+    cfg.invert_x=0;cfg.invert_y=0;
+    seal(&cfg);
+    gyro.timestamp_ms=2000000;
+    gyro.wx=0.02f;gyro.wy=0.20f;gyro.wz=0;
+    gyro.ax=0;gyro.ay=0;gyro.az=9.8f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==480); // 10% leakage observed
+    cfg.cross_enabled=1;
+    cfg.cross_x_to_y=110; // subtract 10% of gyro X from output Y
+    cfg.cross_y_to_x=100;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==0);
+    // Reverting the checkbox must give the exact original signal.
+    cfg.cross_enabled=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==480);
+
+    // Cursor-specific reduction in gain and zero fast acceleration is
+    // represented through a local settings snapshot, as HID does on ZL.
+    GyroStickSettings cursor=cfg;
+    cursor.sense_x=12000;
+    cursor.sense_y=12000;
+    cursor.gyro_speed_curve_pct=0;
+    cursor.accel_boost=0;
+    cursor.anti_deadzone=3600;
+    cursor.deadzone_shape=0;
+    gs_seal_settings(&cursor);
+    assert(gs_validate_settings(&cursor));
+    assert(gs_math_apply(&m,&cursor,2000000,0,0,&x,&y));
+    assert(x>3500 && x<7000 && y>0);
+    // Physical stick still takes full priority during cursor hold.
+    assert(gs_math_apply(&m,&cursor,2000000,15000,2000,&x,&y));
+    assert(x==15000 && y==2000 && m.mode==1);
+
     puts("Prepared v0.10 tests: 2-axis acceleration, independent controls, physical stick takeover, velocity impulses and old gyro regressions");
     return 0;
 }
