@@ -3,6 +3,7 @@
 #include <gyro_config.h>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <sys/stat.h>
 #include <string>
@@ -16,9 +17,15 @@ bool read_cfg() {
     FILE *f=fopen(GS_CONFIG_PATH,"rb");
     if(!f)return false;
     GyroStickSettings temp{};
-    bool good=fread(&temp,1,sizeof(temp),f)==sizeof(temp);
+    const size_t bytes=fread(&temp,1,sizeof(temp),f);
     fclose(f);
-    if(good&&gs_validate_settings(&temp)){cfg=temp;return true;}
+    if(bytes==sizeof(temp)&&gs_validate_settings(&temp)){
+        cfg=temp;return true;
+    }
+    GyroStickSettings upgraded{};
+    if(gs_upgrade_v4_settings(&temp,static_cast<uint32_t>(bytes),&upgraded)){
+        cfg=upgraded;return true;
+    }
     return false;
 }
 bool read_status() {
@@ -66,6 +73,12 @@ u8 gyro_deadzone_index(uint32_t v) {
     }
     return best;
 }
+std::string orientation_string(unsigned v){
+    return v==1?"Адаптивный":v==2?"По гравитации":"Обычный";
+}
+std::string calibration_string(unsigned v){
+    return v==1?"Не двигайте":v==2?"Готово":"Нет";
+}
 void write_field(uint32_t &field,uint32_t v){field=v;save_cfg();}
 }
 
@@ -74,12 +87,15 @@ public:
     tsl::elm::ListItem *state=nullptr;
     tsl::elm::ListItem *feedback=nullptr;
     tsl::elm::ListItem *control=nullptr;
+    tsl::elm::ListItem *calibration=nullptr;
+    tsl::elm::ListItem *gyro_speed=nullptr;
+    tsl::elm::ListItem *stick_radius=nullptr;
     unsigned frames=0;
     virtual tsl::elm::Element *createUI() override {
         read_cfg();
         have_status=read_status();
         if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Точная наводка v0.8");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Точная наводка v0.9");
         auto *list=new tsl::elm::List();
         list->addItem(new tsl::elm::CategoryHeader("Стик ИЛИ датчики"));
         state=new tsl::elm::ListItem("Работа",have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных");
@@ -91,7 +107,15 @@ public:
             (status.control_mode==1?"СТИК":status.control_mode==2?"ВОЗВРАТ":
              status.control_mode==3?"ГИРО":"ПОКОЙ"):"Ожидание");
         list->addItem(control);
-
+        calibration=new tsl::elm::ListItem("Калибровка",
+            have_status?calibration_string(status.calibration_state):"Нет данных");
+        list->addItem(calibration);
+        gyro_speed=new tsl::elm::ListItem("Скорость датчика",
+            have_status?std::to_string(status.gyro_mrad)+" мрад/с":"Нет данных");
+        list->addItem(gyro_speed);
+        stick_radius=new tsl::elm::ListItem("Радиус стика",
+            have_status?std::to_string(status.virtual_radius):"Нет данных");
+        list->addItem(stick_radius);
         auto *enabled=new tsl::elm::ToggleListItem("Датчики: вкл/выкл",have_status?
             status.active!=0:cfg.active!=0);
         enabled->setStateChangedListener([this](bool v){
@@ -108,6 +132,27 @@ public:
             save_cfg();return true;
         });
         list->addItem(source);
+
+        auto *orient=new tsl::elm::ListItem("Ориентация",orientation_string(cfg.orientation_mode));
+        orient->setClickListener([orient](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            cfg.orientation_mode=(cfg.orientation_mode+1)%3;
+            orient->setValue(orientation_string(cfg.orientation_mode));
+            save_cfg();return true;
+        });
+        list->addItem(orient);
+        auto *calibrate=new tsl::elm::ListItem("Калибровать гироскоп","A");
+        calibrate->setClickListener([](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            // A sequence change is a request, not a permanent gyro bias.
+            // Motion module collects ~32 stationary samples.
+            cfg.calibrate_nonce++;
+            save_cfg();
+            return true;
+        });
+        list->addItem(calibrate);
+        list->addItem(new tsl::elm::CategoryHeader(
+            "Калибровка: держать неподвижно"));
 
         auto *invertx=new tsl::elm::ToggleListItem("Инверсия X",cfg.invert_x!=0);
         invertx->setStateChangedListener([](bool v){cfg.invert_x=v;save_cfg();});
@@ -132,10 +177,33 @@ public:
                [](u8 i){write_field(cfg.deadzone_mrad,gyro_deadzone_steps[i]);},
                [](u8 i){return std::to_string(gyro_deadzone_steps[i])+" мрад/с";},
                std::to_string(cfg.deadzone_mrad)+" мрад/с");
-        slider(list,"Порог игры","AD",cfg.anti_deadzone/800,
-               [](u8 i){write_field(cfg.anti_deadzone,i*800);},
-               [](u8 i){return std::to_string(i*800);},
-               std::to_string(cfg.anti_deadzone));
+        list->addItem(new tsl::elm::CategoryHeader(
+            "ПОРОГ ИГРЫ (анти-мёртвая зона)"));
+        slider(list,"Порог грубо","AD",cfg.anti_deadzone/1600,
+               [](u8 i){write_field(cfg.anti_deadzone,
+                   (uint32_t)std::min(32000u,(uint32_t)i*1600u+
+                                            cfg.anti_deadzone%1600u));},
+               [](u8 i){return std::to_string(i*1600);},
+               std::to_string(cfg.anti_deadzone/1600*1600));
+        slider(list,"Порог точно","AF",(cfg.anti_deadzone%1600)/80,
+               [](u8 i){write_field(cfg.anti_deadzone,
+                   (uint32_t)std::min(32000u,
+                       cfg.anti_deadzone/1600u*1600u+(uint32_t)i*80u));},
+               [](u8 i){return std::to_string(i*80);},
+               std::to_string(cfg.anti_deadzone%1600));
+        slider(list,"Запас порога","AB",cfg.anti_deadzone_buffer/200,
+               [](u8 i){write_field(cfg.anti_deadzone_buffer,i*200);},
+               [](u8 i){return std::to_string(i*200);},
+               std::to_string(cfg.anti_deadzone_buffer));
+        auto *shape=new tsl::elm::ListItem("Форма порога",
+                    cfg.deadzone_shape?"По осям":"Круг");
+        shape->setClickListener([shape](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            cfg.deadzone_shape=!cfg.deadzone_shape;
+            shape->setValue(cfg.deadzone_shape?"По осям":"Круг");
+            save_cfg();return true;
+        });
+        list->addItem(shape);
         slider(list,"Сглаживание","SM",cfg.smoothing_ms/10,
                [](u8 i){write_field(cfg.smoothing_ms,i*10);},
                [](u8 i){return std::to_string(i*10)+" мс";},
@@ -233,6 +301,12 @@ public:
             (status.control_mode==1?"СТИК":
              status.control_mode==2?"ВОЗВРАТ":
              status.control_mode==3?"ГИРО":"ПОКОЙ"):"Нет связи");
+        if(calibration)calibration->setValue(have_status?
+            calibration_string(status.calibration_state):"Нет связи");
+        if(gyro_speed)gyro_speed->setValue(have_status?
+            std::to_string(status.gyro_mrad)+" мрад/с":"Нет связи");
+        if(stick_radius)stick_radius->setValue(have_status?
+            std::to_string(status.virtual_radius):"Нет связи");
     }
 };
 
