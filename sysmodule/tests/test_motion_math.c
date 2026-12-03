@@ -424,6 +424,10 @@ int main(void) {
     assert(gs_math_push(&m,&gyro));
     assert(gs_math_apply(&m,&cfg,1710400,0,0,&x,&y));
     assert(x>0 && y==0); // actual motion beyond calibrated bias
+    gs_math_restart_motion(&m);
+    assert(m.calibration_state==2 &&
+           fabsf(m.gyro_bias[1]-0.006f)<0.00001f);
+    assert(m.count==0 && !m.filtering); // no stale gyro motion
 
     puts("PASS v0.9: AD 32000 margin, square and circular gates, adaptive/world/local orientations, stationary bias calibration, older tests");
     return 0;
