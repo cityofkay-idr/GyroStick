@@ -1,107 +1,91 @@
-# GyroStick v0.8 — Russian Tesla UI + precise slow aiming
+# GyroStick v0.9 — Deadzone 32k, orientation and calibration (experimental)
 
-GyroStick intercepts a game's private Nintendo Switch HID right-stick
-samples, converting physical gyro movement into the game's analog input.
-The real physical stick has complete priority whenever moved; the gyro
-and optional lateral accelerometer run only while it is centered.
+**Goal:** convert the stock Nintendo Switch controller gyro to virtual right
+analog-stick motion even when a game does not support gyroscope aiming.
+This is an Atmosphère HID MITM extension; the game is not modified.
 
-## What changed from v0.7
+## v0.9 changes from v0.8
 
-- **Fixed a double low-speed deadzone.** The v0.7 sensor threshold
-  (default 18 milliradians/second) discarded precise turns below roughly
-  1 degree/second. The new default is **3 mrad/s**, approximately
-  0.17 degrees/second, adjustable in **1 mrad/s increments near zero**.
-- **Game anti-deadzone is applied after smoothing at its full configured
-  value**, not scaled back down to nearly zero for slow turns. This lets
-  an authentic slow gyro signal cross a game's analog-stick deadzone.
-  The compensation is radial and bounded by the real stick range.
-- Adaptive EMA filtering reduces low-speed smoothing time to <= 8 ms
-  even when a higher smoothing value is selected. Falling below the
-  gyro deadzone immediately stops the camera, with no smoothing tail.
-- Default output anti-deadzone: 4800 (about 14.6% of full stick);
-  adjustable from 0 to 16000. **Different games require different
-  thresholds**, so start low and increase until slow motion registers.
-- Russian names and live numeric values in the Tesla Overlay. Numeric
-  labels initially show the ACTUAL stored setting, not the nearest
-  slider step; changing a step updates both number and saved setting.
-- Sideways acceleration is now OFF by default for isolated, stable
-  precision aiming. Players can re-enable it independently.
-- The versioned settings ABI is still **v4**, preserving existing
-  saved values from v0.7. **Existing v4 values are NOT overwritten by
-  the new defaults.** Use the overlay's "Сброс настроек" once to load
-  the new recommended defaults, then enable motion control again.
+- Expanded **Порог игры (AD)** from 0..16000 to **0..32000** of the
+  32767-per-axis stick range.
+- Russian controls **Порог грубо** (1600-unit increments), **Порог точно**
+  (80-unit increments) and **Запас порога** (0..4000, extra margin beyond
+  the game's deadzone; effective floor capped at 32600).
+- Optional **Форма порога**: **Круг** (radial; recommended) or **По осям**
+  (square / independent axis gates). Some games use a circular deadzone,
+  others separate X/Y thresholds. Axis mode may create stronger diagonal
+  starts and should be used only when required.
+- Configurable **Ориентация**: **Обычный** (unchanged local Y/X axes),
+  **Адаптивный** (player-space yaw from gyro Y/Z with gravity direction
+  and relaxed yaw projection) or **По гравитации** (world-space yaw).
+  Gravity is estimated with gyro propagation and accelerometer correction.
+  Local mode remains the safe default; try adaptive when a console's
+  flat/upright posture changes the perceived horizontal yaw response.
+- **Калибровать гироскоп**: press A in the overlay with motion enabled,
+  then hold the controller **still** while ~32 samples are collected
+  over >=250 ms. Measurements with significant angular motion or changing
+  gravity are rejected. The calibrated gyro offset is preserved across
+  ZL+ZR+X toggles and brief sensor gaps, but not a full reboot or sensor
+  source change. If you move during calibration it may remain pending.
+  This is *gyro bias correction*, not an absolute camera-angle reset.
+- Live telemetry (updated about once per second): **Скорость датчика**
+  (mrad/s), **Радиус стика** (0..32767), **Калибровка** status.
+  Use telemetry to distinguish absent sensor signal from a game's stick
+  deadzone/response-curve restrictions.
+- v5 settings ABI; verified migration of existing **v4** settings on
+  read, preserving user sensitivity/deadzone values. New v5 options
+  initialize safely without silently resetting existing preferences.
 
-## Russian settings
+## Calibration and tuning
 
-- **Гироскоп X / Гироскоп Y:** base horizontal / vertical sensitivity
-- **Ускорение поворота:** more speed when rotating the console faster
-- **Мёртвая зона (мрад/с):** sensor noise rejection, now fine at 0..10
-- **Порог игры:** compensates the game's own joystick deadzone
-- **Сглаживание:** EMA smoothing; the module now reduces it at low speed
-- **Задержка ввода:** optional sensor input delay
-- **Захват стика:** physical right-stick takeover threshold
-- **Скорость стика:** physical stick speed gain
-- **Возврат гироскопа:** optional wait after releasing the physical stick
-- **Ускорение рывка:** optional angular-acceleration boost
-- **Боковое управление / Ось бокового / Инверсия бокового:**
-  accelerometer-based sideways gestures
-- **Скорость бокового / Порог бокового / Сглаж. бокового:**
-  lateral movement controls
+1. Open a game and enable GyroStick. In Tesla → GyroStick, turn
+   **Боковое управление** OFF while diagnosing gyro issues.
+2. With **Мёртвая зона** at 2–4 mrad/s, **Сглаживание** 0–10 ms, first
+   choose **Форма порога: Круг**.
+3. Set **Порог грубо** until a very slow purposeful movement reliably
+   moves the camera. Reduce it to the smallest working value. Tune
+   **Порог точно** in 80-unit increments and **Запас порога** in 200-unit
+   increments if the game's response starts/stops at the threshold.
+4. Try **Ориентация: Адаптивный** if turning the console upright or
+   face-up produces very different behavior. Revert to **Обычный**
+   if gravity tracking causes inconsistent direction in your posture.
+5. Select **Калибровать гироскоп** while in game and hold the console
+   stationary until **Калибровка: Готово** appears.
+6. A stick output near 32000 produces nearly full-speed camera motion
+   even for tiny gyro inputs; it is not a precision improvement in
+   games with smaller actual deadzones. Keep the minimum reliable AD.
 
-## Slow-aim calibration
+**Important physical limits:** The virtual right stick maximum is 32767
+per axis. A game's own response curve or minimum turn speed cannot be
+removed simply by scaling; too high an anti-deadzone can cause sudden,
+quantized motion. Gyroscope calibration removes *rate sensor bias*, not
+game deadzones or the game camera's fixed speed steps. Positional
+translation cannot be derived reliably from accelerometer alone.
 
-1. In a game, first disable **Боковое управление** to isolate the gyro.
-2. Set **Мёртвая зона** to 2–4 mrad/s. If the camera drifts at rest,
-   raise it by 1 mrad/s until it stops.
-3. Start **Порог игры** at 4800. Rotate the console very slowly. If the
-   game's view stays still, increase it one step (800) at a time until
-   the smallest deliberate turn reliably moves the view. Use the minimum
-   such value. Too high gives jerky start/stop.
-4. Try **Сглаживание** 0–10ms if small movements feel sluggish.
-5. Adjust **Гироскоп X/Y** for overall turning speed and
-   **Ускорение поворота** separately for fast sweeps.
-
-The gyro senses *angular velocity*, not absolute angle; the game
-still imposes its own stick deadzone, response curve and maximum turn
-speed. The sideways accelerometer responds to acceleration, not
-constant-speed translation, which cannot be reliably reconstructed
-without a tracked position reference.
-
-## Installation
-
-Download the successful **GYROSTICK-v0.8-RU-MICRO-AIM** artifact
-from GitHub Actions. Inside it:
+## Files and operation
 
 - `atmosphere/contents/4200000047595354/exefs.nsp`
 - `atmosphere/contents/4200000047595354/flags/boot2.flag`
 - `switch/.overlays/GyroStick.ovl`
-- GPL source code and license.
 
-Copy/replace ONLY `exefs.nsp` and `GyroStick.ovl` if upgrading.
-Keep the existing `boot2.flag`; do not remove all
-`atmosphere/contents`. Fully reboot Atmosphère.
+On upgrade, copy **exefs.nsp** and **GyroStick.ovl** only; keep the
+existing boot2.flag. Fully reboot Atmosphère.
 
-**ZL+ZR+X** toggles motion control; it does *not* launch an overlay.
-Open Tesla with its own configured shortcut (typically
-L + D-Pad Down + R3), then choose GyroStick.
+**ZL+ZR+X** toggles motion control. Open Tesla with the configured
+Tesla hotkey, usually L + D-Pad Down + R3.
 
-For a hard HID proxy failure, remove ONLY
-`atmosphere/contents/4200000047595354/flags/boot2.flag`
-using independent SD access and reboot.
+### Recovery
 
-## Implementation and testing
+If the experimental HID MITM prevents controller operation, use
+independent SD card access and remove ONLY the
+`atmosphere/contents/4200000047595354/flags/boot2.flag`, then reboot.
+Do not delete the parent Atmosphère contents directory.
 
-- Native Joy-Con/handheld right-side SixAxis sensor, optional SevenSix
-  fallback; no modification to the game's own executable.
-- All injected samples are written to a per-client private HID view,
-  never to Nintendo's real HID shared memory.
-- Host tests include 0.004 rad/s input (0.229 degrees/second),
-  deadzone suppression, direction reversal, immediate stop,
-  radial analog gate, physical-stick priority and sideways-input cases.
-- Sanitizers and cross-compilation are verified in CI, **not yet
-  measured on real Nintendo Switch for this v0.8 release**.
+The module is built and tested through cross-compilation, ASan/UBSan,
+and synthetic gyro stream tests. Its new v0.9 orientation and
+calibration behavior still require actual handheld validation.
 
-Based on GPL-3.0 Console Gyro Bridge at pinned commit
-`4ebc2d8338565ef8a72de9c606e9ac280ba2ace4`;
-Tesla Overlay based on libtesla. Modified source and license
-are distributed together with the build.
+Modified source and GNU GPL-3.0 license included with the artifact.
+The underlying HID code is derived from the pinned Console Gyro Bridge
+GPL-3.0 source at 4ebc2d8338565ef8a72de9c606e9ac280ba2ace4.
+The overlay is based on libtesla.
