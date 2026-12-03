@@ -23,6 +23,9 @@ GyroStickSettings gs_default_settings(void) {
     s.deadzone_mrad=3;s.smoothing_ms=12;s.delay_ms=0;
     s.anti_deadzone=4800;s.anti_deadzone_buffer=250;
     s.deadzone_shape=0;s.orientation_mode=0;s.calibrate_nonce=0;
+    s.lateral_y_on=0;s.lateral_axis_y=2;s.lateral_gain_y=70000;
+    s.lateral_deadzone_y_mg=90;s.lateral_invert_y=0;
+    s.lateral_smoothing_y_ms=35;s.lateral_mode=0;
     s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
@@ -43,7 +46,11 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->lateral_invert<=1 && s->lateral_smoothing_ms<=200 &&
        s->deadzone_mrad<=300 && s->smoothing_ms<=200 && s->delay_ms<=100 &&
        s->anti_deadzone<=32000 && s->anti_deadzone_buffer<=4000 &&
-       s->deadzone_shape<=1 && s->orientation_mode<=2 && s->stick_gate>=300 && s->stick_gate<=10300 &&
+       s->deadzone_shape<=1 && s->orientation_mode<=2 &&
+       s->lateral_y_on<=1 && s->lateral_axis_y<=2 &&
+       s->lateral_gain_y<=400000 && s->lateral_deadzone_y_mg<=400 &&
+       s->lateral_invert_y<=1 && s->lateral_smoothing_y_ms<=200 &&
+       s->lateral_mode<=1 && s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 &&
@@ -62,6 +69,26 @@ bool gs_upgrade_v4_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_default_settings();
     memcpy(&upgraded,v4,offsetof(GyroStickSettings,anti_deadzone_buffer));
+    upgraded.version=GS_CONFIG_VERSION;
+    upgraded.bytes=sizeof(upgraded);
+    gs_seal_settings(&upgraded);
+    if(!gs_validate_settings(&upgraded))return false;
+    *output=upgraded;
+    return true;
+}
+// v5 contained the exact v6 prefix up to the new lateral_y_on word.
+// Keep all saved v5 values; only the new translation controls use defaults.
+bool gs_upgrade_v5_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
+    if(!old_data||!output||bytes!=GS_LEGACY_V5_FIELDS*sizeof(uint32_t))return false;
+    uint32_t v5[GS_LEGACY_V5_FIELDS];
+    memcpy(v5,old_data,sizeof(v5));
+    if(v5[0]!=GS_CONFIG_MAGIC || v5[1]!=5 ||
+       v5[2]!=sizeof(v5) ||
+       v5[GS_LEGACY_V5_FIELDS-1]!=fnv1a((const unsigned char*)v5,sizeof(v5)-4))
+        return false;
+    GyroStickSettings upgraded=gs_default_settings();
+    // Last v5 data field is calibrate_nonce; its checksum is discarded.
+    memcpy(&upgraded,v5,offsetof(GyroStickSettings,lateral_y_on));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
