@@ -146,7 +146,35 @@ void HidSharedMemoryEntry::Tick() {
     const bool was_patched=gs_patch_enabled;
     bool fresh=false;
     if(gs_active && have_pad) {
-        fresh=gs_math_apply(&gs_math,&gs_cfg,now,native_x,native_y,
+        // Optional held-button mode keeps the physical button visible
+        // to the game; it only changes the virtual gyro right-stick curve.
+        // No alternate mode is active unless explicitly enabled.
+        GyroStickSettings effective=gs_cfg;
+        const u64 cursor_buttons[6]={
+            HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
+            HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y
+        };
+        const bool cursor_held=effective.cursor_enabled &&
+            effective.cursor_button<6 &&
+            (physical_buttons&cursor_buttons[effective.cursor_button]);
+        if(cursor_held) {
+            effective.sense_x=(u32)((u64)gs_cfg.sense_x*
+                                   gs_cfg.cursor_gain_x_pct/100ULL);
+            effective.sense_y=(u32)((u64)gs_cfg.sense_y*
+                                   gs_cfg.cursor_gain_y_pct/100ULL);
+            // Clamp to the existing validated sensor-gain range.
+            if(effective.sense_x<1000)effective.sense_x=1000;
+            if(effective.sense_y<1000)effective.sense_y=1000;
+            if(effective.sense_x>1000000)effective.sense_x=1000000;
+            if(effective.sense_y>1000000)effective.sense_y=1000000;
+            effective.gyro_speed_curve_pct=gs_cfg.cursor_fast_pct;
+            effective.anti_deadzone=gs_cfg.cursor_anti_deadzone;
+            // Disable angular *acceleration* spikes in cursor mode.
+            // Only the velocity-based curve remains configurable.
+            effective.accel_boost=0;
+        }
+        gs_seal_settings(&effective);
+        fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,
                             &adjusted_x,&adjusted_y);
     }
     gs_delta_x=fresh?adjusted_x-native_x:0;
