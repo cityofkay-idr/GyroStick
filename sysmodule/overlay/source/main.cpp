@@ -254,6 +254,18 @@ public:
                        cfg.anti_deadzone/1600u*1600u+(uint32_t)i*80u));},
                [](u8 i){return std::to_string(i*80);},
                std::to_string(cfg.anti_deadzone%1600));
+        auto *fine_ad=new tsl::elm::ListItem("Порог игры ±10 (A+/Y−)",
+            std::to_string(cfg.anti_deadzone));
+        fine_ad->setClickListener([fine_ad](u64 keys){
+            if(!(keys&(HidNpadButton_A|HidNpadButton_Y)))return false;
+            const int step=(keys&HidNpadButton_A)?10:-10;
+            const int desired=std::max(0,std::min(32000,
+                (int)cfg.anti_deadzone+step));
+            write_field(cfg.anti_deadzone,(uint32_t)desired);
+            fine_ad->setValue(std::to_string(cfg.anti_deadzone));
+            return true;
+        });
+        list->addItem(fine_ad);
         slider(list,"Запас над порогом","AB",cfg.anti_deadzone_buffer/200,
                [](u8 i){write_field(cfg.anti_deadzone_buffer,i*200);},
                [](u8 i){return std::to_string(i*200);},
@@ -353,6 +365,18 @@ public:
                        cfg.cursor_anti_deadzone/1600u*1600u+(uint32_t)i*80u));},
                [](u8 i){return std::to_string(i*80);},
                std::to_string(cfg.cursor_anti_deadzone%1600));
+        auto *fine_cursor=new tsl::elm::ListItem("Курсор: порог ±10 (A+/Y−)",
+            std::to_string(cfg.cursor_anti_deadzone));
+        fine_cursor->setClickListener([fine_cursor](u64 keys){
+            if(!(keys&(HidNpadButton_A|HidNpadButton_Y)))return false;
+            const int step=(keys&HidNpadButton_A)?10:-10;
+            const int desired=std::max(0,std::min(32000,
+                (int)cfg.cursor_anti_deadzone+step));
+            write_field(cfg.cursor_anti_deadzone,(uint32_t)desired);
+            fine_cursor->setValue(std::to_string(cfg.cursor_anti_deadzone));
+            return true;
+        });
+        list->addItem(fine_cursor);
         list->addItem(new tsl::elm::CategoryHeader(
             "Обычные настройки не меняются"));
 
