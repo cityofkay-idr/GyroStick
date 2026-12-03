@@ -10,6 +10,20 @@ static int32_t clamp_stick(float v) {
     return (int32_t)lroundf(clamp(v,-32767.0f,32767.0f));
 }
 void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
+void gs_math_restart_motion(GsMotionMath *m) {
+    if(!m)return;
+    const bool calibrated=m->calibration_state==2;
+    const float bias[3]={m->gyro_bias[0],m->gyro_bias[1],m->gyro_bias[2]};
+    const float yaw_sign=m->yaw_reference_sign;
+    const bool yaw_valid=m->yaw_reference_valid;
+    gs_math_reset(m);
+    if(calibrated) {
+        for(int k=0;k<3;k++)m->gyro_bias[k]=bias[k];
+        m->calibration_state=2;
+        m->yaw_reference_sign=yaw_sign;
+        m->yaw_reference_valid=yaw_valid;
+    }
+}
 void gs_math_request_calibration(GsMotionMath *m) {
     if(!m)return;
     m->calibration_state=1;
