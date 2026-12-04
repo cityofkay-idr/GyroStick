@@ -11,6 +11,10 @@ u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
 u32 gs_source_used=0,gs_last_status_counter=0;
+GsDiagPoint gs_trace[GS_DIAG_POINTS]{};
+u32 gs_trace_count=0,gs_trace_next=0,gs_diag_sequence=0;
+u64 gs_trace_last_sensor_ms=0;
+bool gs_diag_cursor=false;
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
@@ -26,7 +30,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
             return;
@@ -57,9 +62,31 @@ void gs_load_settings(u64 now_ms) {
         if(request)gs_math_request_calibration(&gs_math);
     }
 }
+void gs_record_stick_trace(u64 sensor_ms,int x,int y) {
+    if(!gs_cfg.diagnostics_on || !gs_active) {
+        gs_trace_count=gs_trace_next=0;
+        gs_trace_last_sensor_ms=0;
+        return;
+    }
+    if(!sensor_ms || sensor_ms==gs_trace_last_sensor_ms)return;
+    gs_trace_last_sensor_ms=sensor_ms;
+    auto &p=gs_trace[gs_trace_next];
+    const auto clamp16=[](float f)->int16_t {
+        if(f>32767.0f)f=32767.0f;
+        if(f<(-32767.0f))f=-32767.0f;
+        return static_cast<int16_t>(f);
+    };
+    p.input_x=clamp16(gs_math.last_pre_x);
+    p.input_y=clamp16(gs_math.last_pre_y);
+    p.output_x=clamp16(static_cast<float>(x));
+    p.output_y=clamp16(static_cast<float>(y));
+    gs_trace_next=(gs_trace_next+1)%GS_DIAG_POINTS;
+    if(gs_trace_count<GS_DIAG_POINTS)gs_trace_count++;
+    gs_diag_sequence++;
+}
 void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
-       now_ms-gs_status_written_ms<1000) return;
+       now_ms-gs_status_written_ms<(gs_cfg.diagnostics_on?250U:1000U)) return;
     gs_status_written_ms=now_ms;
     GyroStickStatus s{};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
@@ -73,6 +100,12 @@ void gs_write_status(u64 now_ms) {
         ?40000:gs_math.last_input_mrad<0?0:gs_math.last_input_mrad+0.5f);
     s.virtual_radius=static_cast<u32>(gs_math.last_output_radius>32767.0f
         ?32767:gs_math.last_output_radius<0?0:gs_math.last_output_radius+0.5f);
+    s.trace_count=gs_cfg.diagnostics_on?gs_trace_count:0;
+    s.trace_next=gs_trace_next;
+    s.diag_sequence=gs_diag_sequence;
+    s.cursor_held=gs_diag_cursor;
+    if(gs_cfg.diagnostics_on)
+        memcpy(s.trace,gs_trace,sizeof(gs_trace));
     gs_seal_status(&s);
     // The root config directory may not exist on a fresh installation.
     // Creating only its child silently fails with ENOENT, leaving Tesla
