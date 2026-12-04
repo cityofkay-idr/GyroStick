@@ -295,8 +295,10 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,1310000,0,0,&x,&y));
     assert(x>=12800 && x<14000);
 
-    // Both axes use the same radial minimum (not doubled on diagonals).
+    // Explicitly test the optional circular AD shape; actual gameplay
+    // defaults to the independently gated per-axis shape.
     gs_math_reset(&m);
+    cfg.deadzone_shape=0;
     cfg.anti_deadzone=4800;
     cfg.sense_x=220000;cfg.sense_y=220000;
     seal(&cfg);
