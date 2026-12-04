@@ -656,10 +656,28 @@ public:
         list->addItem(new tsl::elm::CategoryHeader(
             "Датчик НЕ измеряет расстояние!"));
 
+        list->addItem(new tsl::elm::CategoryHeader("ДИАГНОСТИКА СТИКА"));
+        auto *diagnostics=new tsl::elm::ToggleListItem(
+            "Запись короткого следа",cfg.diagnostics_on!=0);
+        diagnostics->setStateChangedListener([](bool on){
+            cfg.diagnostics_on=on;save_cfg();
+        });
+        list->addItem(diagnostics);
+        auto *diag_page=new tsl::elm::ListItem("Показать круг и след стика","A");
+        diag_page->setClickListener([](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            tsl::changeTo<GyroDiagGui>();
+            return true;
+        });
+        list->addItem(diag_page);
+        list->addItem(new tsl::elm::CategoryHeader(
+            "Запись включайте только для проверки"));
+
         list->addItem(new tsl::elm::CategoryHeader("ПРОФИЛИ 1 — 4"));
         for(unsigned profile=1;profile<=4;profile++) {
             const std::string index=std::to_string(profile);
-            auto *load=new tsl::elm::ListItem("Профиль "+index+": загрузить","A");
+            const std::string display=read_profile_name(profile);
+            auto *load=new tsl::elm::ListItem(display+": загрузить","A");
             load->setClickListener([load,profile](u64 keys){
                 if(!(keys&HidNpadButton_A))return false;
                 if(read_profile(profile))tsl::changeTo<GyroGui>();
@@ -667,13 +685,20 @@ public:
                 return true;
             });
             list->addItem(load);
-            auto *save=new tsl::elm::ListItem("Профиль "+index+": сохранить","A");
+            auto *save=new tsl::elm::ListItem(display+": сохранить","A");
             save->setClickListener([save,profile](u64 keys){
                 if(!(keys&HidNpadButton_A))return false;
                 save->setValue(write_profile(profile)?"Сохранено":"Ошибка");
                 return true;
             });
             list->addItem(save);
+            auto *rename=new tsl::elm::ListItem(display+": переименовать","A");
+            rename->setClickListener([profile](u64 keys){
+                if(!(keys&HidNpadButton_A))return false;
+                tsl::changeTo<ProfileRenameGui>(profile);
+                return true;
+            });
+            list->addItem(rename);
         }
 
         list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
