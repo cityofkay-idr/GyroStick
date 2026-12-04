@@ -296,7 +296,7 @@ public:
         static const size_t starts[]={0,26,52,62,65,98};
         static const size_t ends[]={26,52,62,65,98,131};
         groups=new tsl::elm::ListItem("Алфавит (A)",groupnames[group]);
-        groups->setClickListener([this,groupnames,starts](u64 keys){
+        groups->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             group=(group+1)%6;
             letter=starts[group];
@@ -306,7 +306,7 @@ public:
         });
         list->addItem(groups);
         choice=new tsl::elm::ListItem("Выбрать символ (A)",alphabet()[letter]);
-        choice->setClickListener([this,starts,ends](u64 keys){
+        choice->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             letter=letter+1<ends[group]?letter+1:starts[group];
             choice->setValue(alphabet()[letter]);
