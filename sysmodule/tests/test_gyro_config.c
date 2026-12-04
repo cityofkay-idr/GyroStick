@@ -15,7 +15,7 @@ int main(void) {
   assert(s.sense_x>100000 && s.lateral_on==0 && s.lateral_gain>0);
   assert(s.deadzone_mrad==3 && s.anti_deadzone==4800 && s.smoothing_ms==12);
   assert(s.anti_deadzone_buffer==250 && s.orientation_mode==0 &&
-         s.deadzone_shape==0 && s.calibrate_nonce==0);
+         s.deadzone_shape==1 && s.calibrate_nonce==0);
   s.anti_deadzone=32000;gs_seal_settings(&s);assert(gs_validate_settings(&s));
   s.anti_deadzone=32001;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
   s=gs_default_settings();
