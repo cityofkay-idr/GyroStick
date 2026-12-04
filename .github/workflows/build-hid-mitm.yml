@@ -2,7 +2,7 @@ name: Build GyroStick v0.10 experimental profiles diagnostics
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev/translation-xy-profiles]
     paths:
       - "sysmodule/hid_mitm/**"
       - "sysmodule/core/**"
@@ -58,7 +58,7 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
           grep -q 'GS_CONFIG_VERSION 8U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
-          grep -Fq 'Radial *output* anti-deadzone' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          grep -Fq 'First combine gyroscope and gesture movement' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'gs_upgrade_v4_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
           grep -q 'gs_math_request_calibration' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'orientation_mode' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
