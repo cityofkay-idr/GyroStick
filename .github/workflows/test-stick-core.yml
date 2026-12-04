@@ -6,6 +6,8 @@ on:
     paths:
       - "sysmodule/**"
       - ".github/workflows/test-stick-core.yml"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
