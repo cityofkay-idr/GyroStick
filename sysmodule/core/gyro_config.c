@@ -22,7 +22,7 @@ GyroStickSettings gs_default_settings(void) {
     s.lateral_smoothing_ms=35;
     s.deadzone_mrad=3;s.smoothing_ms=12;s.delay_ms=0;
     s.anti_deadzone=4800;s.anti_deadzone_buffer=250;
-    s.deadzone_shape=0;s.orientation_mode=0;s.calibrate_nonce=0;
+    s.deadzone_shape=1;s.orientation_mode=0;s.calibrate_nonce=0;
     s.lateral_y_on=0;s.lateral_axis_y=2;s.lateral_gain_y=70000;
     s.lateral_deadzone_y_mg=90;s.lateral_invert_y=0;
     s.lateral_smoothing_y_ms=35;s.lateral_mode=0;
