@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==7);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==8);
   assert(s.sense_x>100000 && s.lateral_on==0 && s.lateral_gain>0);
   assert(s.deadzone_mrad==3 && s.anti_deadzone==4800 && s.smoothing_ms==12);
   assert(s.anti_deadzone_buffer==250 && s.orientation_mode==0 &&
@@ -46,6 +46,43 @@ int main(void) {
   s=gs_default_settings();
   s.lateral_mode=2;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
   s=gs_default_settings();
+
+  // Diagnostics must remain OFF by default. v7 telemetry is optional.
+  GyroStickSettings base8=gs_default_settings();
+  assert(base8.diagnostics_on==0);
+  base8.diagnostics_on=1;gs_seal_settings(&base8);
+  assert(gs_validate_settings(&base8));
+  base8.diagnostics_on=2;gs_seal_settings(&base8);
+  assert(!gs_validate_settings(&base8));
+
+  // v7 -> v8 upgrade preserves the cross-axis and cursor controls.
+  GyroStickSettings save7=gs_default_settings();
+  save7.cross_enabled=1;save7.cross_x_to_y=107;
+  save7.cursor_enabled=1;save7.cursor_button=0;
+  save7.cursor_gain_x_pct=65;save7.generation=23;
+  uint32_t legacy7[GS_LEGACY_V7_FIELDS]={0};
+  memcpy(legacy7,&save7,sizeof(legacy7)-4);
+  legacy7[1]=7;legacy7[2]=sizeof(legacy7);
+  legacy7[GS_LEGACY_V7_FIELDS-1]=fnv1a_test(
+     (const unsigned char*)legacy7,sizeof(legacy7)-4);
+  GyroStickSettings recovered7={0};
+  assert(gs_upgrade_v7_settings(legacy7,sizeof(legacy7),&recovered7));
+  assert(gs_validate_settings(&recovered7));
+  assert(recovered7.cross_enabled==1 && recovered7.cross_x_to_y==107);
+  assert(recovered7.cursor_enabled==1 && recovered7.cursor_gain_x_pct==65);
+  assert(recovered7.diagnostics_on==0 && recovered7.generation==23);
+  legacy7[9]^=1;
+  assert(!gs_upgrade_v7_settings(legacy7,sizeof(legacy7),&recovered7));
+
+  // Ring structure status metadata must reject corrupted indices.
+  GyroStickStatus ring={0};
+  ring.magic=GS_CONFIG_MAGIC;ring.version=GS_CONFIG_VERSION;
+  ring.trace_count=GS_DIAG_POINTS;ring.trace_next=GS_DIAG_POINTS-1;
+  gs_seal_status(&ring);
+  assert(gs_validate_status(&ring));
+  ring.trace_next=GS_DIAG_POINTS;
+  gs_seal_status(&ring);
+  assert(!gs_validate_status(&ring));
 
   // v7 controls are disabled by default, with independent cursor values.
   GyroStickSettings v7=gs_default_settings();
