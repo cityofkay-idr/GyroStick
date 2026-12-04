@@ -29,7 +29,7 @@ GyroStickSettings gs_default_settings(void) {
     s.cross_enabled=0;s.cross_x_to_y=100;s.cross_y_to_x=100;
     s.cursor_enabled=0;s.cursor_button=0;
     s.cursor_gain_x_pct=75;s.cursor_gain_y_pct=75;
-    s.cursor_fast_pct=0;s.cursor_anti_deadzone=4800;
+    s.cursor_fast_pct=0;s.cursor_anti_deadzone=4800;s.diagnostics_on=0;
     s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
@@ -60,6 +60,7 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->cursor_gain_x_pct>=10 && s->cursor_gain_x_pct<=200 &&
        s->cursor_gain_y_pct>=10 && s->cursor_gain_y_pct<=200 &&
        s->cursor_fast_pct<=300 && s->cursor_anti_deadzone<=32000 &&
+       s->diagnostics_on<=1 &&
        s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
@@ -125,6 +126,22 @@ bool gs_upgrade_v6_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     *output=upgraded;
     return true;
 }
+bool gs_upgrade_v7_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
+    if(!old_data||!output||bytes!=GS_LEGACY_V7_FIELDS*sizeof(uint32_t))return false;
+    uint32_t old[GS_LEGACY_V7_FIELDS];
+    memcpy(old,old_data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC || old[1]!=7 || old[2]!=sizeof(old) ||
+       old[GS_LEGACY_V7_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
+        return false;
+    GyroStickSettings upgraded=gs_default_settings();
+    memcpy(&upgraded,old,offsetof(GyroStickSettings,diagnostics_on));
+    upgraded.version=GS_CONFIG_VERSION;
+    upgraded.bytes=sizeof(upgraded);
+    gs_seal_settings(&upgraded);
+    if(!gs_validate_settings(&upgraded))return false;
+    *output=upgraded;
+    return true;
+}
 void gs_seal_status(GyroStickStatus *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }
@@ -132,6 +149,7 @@ bool gs_validate_status(const GyroStickStatus *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
         s->active<=1 && s->source_used<=2 && s->fresh<=1 && s->control_mode<=3 &&
         s->calibration_state<=2 && s->gyro_mrad<=40000 &&
-        s->virtual_radius<=32767 &&
+        s->virtual_radius<=32767 && s->trace_count<=GS_DIAG_POINTS &&
+        s->trace_next<GS_DIAG_POINTS && s->cursor_held<=1 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }
