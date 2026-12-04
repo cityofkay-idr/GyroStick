@@ -290,10 +290,10 @@ public:
             "Имя до 24 букв / 48 байт"));
         label=new tsl::elm::ListItem("Название","");
         list->addItem(label);
-        const char *groupnames[]={"A-Z","a-z","0-9","Пробел/знаки",
+        static const char *groupnames[]={"A-Z","a-z","0-9","Пробел/знаки",
                                    "А-Я","а-я"};
-        const size_t starts[]={0,26,52,62,65,98};
-        const size_t ends[]={26,52,62,65,98,131};
+        static const size_t starts[]={0,26,52,62,65,98};
+        static const size_t ends[]={26,52,62,65,98,131};
         groups=new tsl::elm::ListItem("Алфавит (A)",groupnames[group]);
         groups->setClickListener([this,groupnames,starts](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
