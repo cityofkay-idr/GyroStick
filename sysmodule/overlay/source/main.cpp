@@ -194,9 +194,23 @@ public:
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
         r->drawRect(cx-radius-8,cy-radius-8,2*radius+16,2*radius+16,color(0x3110));
         r->drawCircle(cx,cy,radius,false,color(0xFEEE));
-        const int ad=(int)cfg.anti_deadzone+(int)cfg.anti_deadzone_buffer;
-        const int dead_r=(int)(radius*(float)std::min(ad,32767)/32767.0f);
-        if(dead_r>0)r->drawCircle(cx,cy,(u16)dead_r,false,color(0xF55F));
+        // Show the threshold actually used by the last HID update.
+        // Cursor hold intentionally uses circular AD even if the normal
+        // controller profile uses separate square X/Y deadzones.
+        const bool cursor_mode=have_status && status.cursor_held;
+        const int ad=(int)(cursor_mode?cfg.cursor_anti_deadzone:
+                                      cfg.anti_deadzone)+
+                     (int)cfg.anti_deadzone_buffer;
+        const int dead_r=(int)(radius*(float)std::min(ad,32600)/32767.0f);
+        if(dead_r>0) {
+            if(!cursor_mode && cfg.deadzone_shape==1) {
+                // Independent per-axis threshold: represent the square.
+                r->drawRect(cx-dead_r,cy-dead_r,2*dead_r,1,color(0xF55F));
+                r->drawRect(cx-dead_r,cy+dead_r,2*dead_r,1,color(0xF55F));
+                r->drawRect(cx-dead_r,cy-dead_r,1,2*dead_r,color(0xF55F));
+                r->drawRect(cx+dead_r,cy-dead_r,1,2*dead_r,color(0xF55F));
+            } else r->drawCircle(cx,cy,(u16)dead_r,false,color(0xF55F));
+        }
         r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
         r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
         if(have_status && status.trace_count>0) {
@@ -223,7 +237,7 @@ public:
             r->drawString("Нет следа: включите запись",false,
                           this->getX()+20,this->getY()+385,17,color(0xFFFF));
         }
-        r->drawString("Красный круг: порог игры",false,
+        r->drawString(cursor_mode?"Красный: порог курсора":"Красный: порог игры",false,
                       this->getX()+18,this->getY()+420,17,color(0xF55F));
         r->drawString("Жёлтый: до AD / зелёный: после",false,
                       this->getX()+18,this->getY()+447,16,color(0xFFFF));
