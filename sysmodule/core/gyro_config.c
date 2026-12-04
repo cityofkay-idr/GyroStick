@@ -7,6 +7,10 @@ static uint32_t fnv1a(const unsigned char *p,size_t n) {
     for(size_t i=0;i<n;i++) {hash^=p[i];hash*=UINT32_C(16777619);}
     return hash;
 }
+uint32_t gs_cursor_sensitivity(uint32_t base,uint32_t ratio) {
+    uint64_t v=(uint64_t)base*ratio/100u;
+    return v<1000u?1000u:v>2000000u?2000000u:(uint32_t)v;
+}
 GyroStickSettings gs_default_settings(void) {
     GyroStickSettings s={0};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
@@ -42,8 +46,8 @@ void gs_seal_settings(GyroStickSettings *s) {
 bool gs_validate_settings(const GyroStickSettings *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
        s->bytes==sizeof(*s) && s->active<=1 && s->source<=2 &&
-       s->sense_x>=1000 && s->sense_x<=1000000 &&
-       s->sense_y>=1000 && s->sense_y<=1000000 &&
+       s->sense_x>=1000 && s->sense_x<=2000000 &&
+       s->sense_y>=1000 && s->sense_y<=2000000 &&
        s->gyro_speed_curve_pct<=300 &&
        s->lateral_on<=1 && s->lateral_gain<=400000 &&
        s->lateral_deadzone_mg<=400 && s->lateral_axis<=2 &&
@@ -57,8 +61,8 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->lateral_mode<=1 && s->cross_enabled<=1 &&
        s->cross_x_to_y<=200 && s->cross_y_to_x<=200 &&
        s->cursor_enabled<=1 && s->cursor_button<=5 &&
-       s->cursor_gain_x_pct>=10 && s->cursor_gain_x_pct<=200 &&
-       s->cursor_gain_y_pct>=10 && s->cursor_gain_y_pct<=200 &&
+       s->cursor_gain_x_pct>=10 && s->cursor_gain_x_pct<=400 &&
+       s->cursor_gain_y_pct>=10 && s->cursor_gain_y_pct<=400 &&
        s->cursor_fast_pct<=300 && s->cursor_anti_deadzone<=32000 &&
        s->diagnostics_on<=1 &&
        s->stick_gate>=300 && s->stick_gate<=10300 &&
@@ -151,5 +155,6 @@ bool gs_validate_status(const GyroStickStatus *s) {
         s->calibration_state<=2 && s->gyro_mrad<=40000 &&
         s->virtual_radius<=32767 && s->trace_count<=GS_DIAG_POINTS &&
         s->trace_next<GS_DIAG_POINTS && s->cursor_held<=1 &&
+        s->trace_mode<=3 && s->trace_peak_radius<=32767 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }

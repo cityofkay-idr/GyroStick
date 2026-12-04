@@ -13,7 +13,9 @@ bool gs_first_config_read=true;
 u32 gs_source_used=0,gs_last_status_counter=0;
 GsDiagPoint gs_trace[GS_DIAG_POINTS]{};
 u32 gs_trace_count=0,gs_trace_next=0,gs_diag_sequence=0;
-u64 gs_trace_last_sensor_ms=0;
+u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
+u32 gs_trace_mode=0,gs_trace_peak_radius=0;
+bool gs_trace_armed=false;
 bool gs_diag_cursor=false;
 
 void gs_load_settings(u64 now_ms) {
@@ -62,39 +64,44 @@ void gs_load_settings(u64 now_ms) {
         if(request)gs_math_request_calibration(&gs_math);
     }
 }
-void gs_record_stick_trace(u64 sensor_ms,int x,int y) {
-    if(!gs_cfg.diagnostics_on || !gs_active) {
+// One fixed capture per enable: arm for 3 seconds, then capture 48 samples
+// at 100 ms intervals starting with deliberate stick/gyro output. Freeze until rearmed.
+void gs_record_stick_trace(u64 now_ms,u32 mode,int x,int y) {
+    if(!gs_cfg.diagnostics_on) {
         gs_trace_count=gs_trace_next=0;
-        gs_trace_last_sensor_ms=0;
+        gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
+        gs_trace_mode=gs_trace_peak_radius=0;
+        gs_trace_armed=false;
         return;
     }
-    if(!sensor_ms || sensor_ms==gs_trace_last_sensor_ms)return;
-    gs_trace_last_sensor_ms=sensor_ms;
+    if(gs_trace_count>=GS_DIAG_POINTS || !gs_active)return;
+    if(!gs_trace_armed) {
+        gs_trace_armed=true;
+        gs_trace_armed_ms=now_ms;
+    }
+    if(now_ms-gs_trace_armed_ms<3000)return;
+    if(!gs_trace_count) {
+        if((mode!=1 && mode!=3) || (abs(x)<800 && abs(y)<800))return;
+        gs_trace_start_ms=now_ms;
+        gs_trace_mode=mode==1?1:gs_diag_cursor?3:2;
+    }
+    if(mode!=1 && mode!=3)x=y=0;
+    const u32 peak=static_cast<u32>(std::min(32767.0f,hypotf(static_cast<float>(x),static_cast<float>(y))));
+    if(peak>gs_trace_peak_radius)gs_trace_peak_radius=peak;
+    if(gs_trace_count && now_ms-gs_trace_last_ms<100)return;
+    gs_trace_last_ms=now_ms;
     const auto clamp16=[](float f)->int16_t {
         if(f>32767.0f)f=32767.0f;
         if(f<(-32767.0f))f=-32767.0f;
         return static_cast<int16_t>(f);
     };
-    const GsDiagPoint next={
-        clamp16(gs_math.last_pre_x),clamp16(gs_math.last_pre_y),
+    gs_trace[gs_trace_count]={
+        clamp16(mode==3?gs_math.last_pre_x:static_cast<float>(x)),
+        clamp16(mode==3?gs_math.last_pre_y:static_cast<float>(y)),
         clamp16(static_cast<float>(x)),clamp16(static_cast<float>(y))
     };
-    if(gs_trace_count) {
-        const auto &prev=gs_trace[
-            (gs_trace_next+GS_DIAG_POINTS-1)%GS_DIAG_POINTS];
-        // Don't overwrite an informative test motion with many identical
-        // "stick centered" frames while the user opens Tesla to photograph.
-        // Keep changes >=24 units in input OR final stick output.
-        const int delta_in=abs((int)next.input_x-(int)prev.input_x)+
-                           abs((int)next.input_y-(int)prev.input_y);
-        const int delta_out=abs((int)next.output_x-(int)prev.output_x)+
-                            abs((int)next.output_y-(int)prev.output_y);
-        if(delta_in<24 && delta_out<24)return;
-    }
-    auto &p=gs_trace[gs_trace_next];
-    p=next;
-    gs_trace_next=(gs_trace_next+1)%GS_DIAG_POINTS;
-    if(gs_trace_count<GS_DIAG_POINTS)gs_trace_count++;
+    gs_trace_count++;
+    gs_trace_next=gs_trace_count%GS_DIAG_POINTS;
     gs_diag_sequence++;
 }
 void gs_write_status(u64 now_ms) {
@@ -117,6 +124,8 @@ void gs_write_status(u64 now_ms) {
     s.trace_next=gs_trace_next;
     s.diag_sequence=gs_diag_sequence;
     s.cursor_held=gs_diag_cursor;
+    s.trace_mode=gs_trace_mode;
+    s.trace_peak_radius=gs_trace_peak_radius;
     if(gs_cfg.diagnostics_on)
         memcpy(s.trace,gs_trace,sizeof(gs_trace));
     gs_seal_status(&s);

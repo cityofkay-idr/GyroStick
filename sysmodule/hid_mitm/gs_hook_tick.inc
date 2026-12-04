@@ -145,6 +145,7 @@ void HidSharedMemoryEntry::Tick() {
     int adjusted_x=native_x,adjusted_y=native_y;
     const bool was_patched=gs_patch_enabled;
     bool fresh=false;
+    bool cursor_held=false;
     if(gs_active && have_pad) {
         // Optional held-button mode keeps the physical button visible
         // to the game; it only changes the virtual gyro right-stick curve.
@@ -154,19 +155,12 @@ void HidSharedMemoryEntry::Tick() {
             HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
             HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y
         };
-        const bool cursor_held=effective.cursor_enabled &&
+        cursor_held=effective.cursor_enabled &&
             effective.cursor_button<6 &&
-            (physical_buttons&cursor_buttons[effective.cursor_button]);
+            (native_pad.buttons&cursor_buttons[effective.cursor_button]);
         if(cursor_held) {
-            effective.sense_x=(u32)((u64)gs_cfg.sense_x*
-                                   gs_cfg.cursor_gain_x_pct/100ULL);
-            effective.sense_y=(u32)((u64)gs_cfg.sense_y*
-                                   gs_cfg.cursor_gain_y_pct/100ULL);
-            // Clamp to the existing validated sensor-gain range.
-            if(effective.sense_x<1000)effective.sense_x=1000;
-            if(effective.sense_y<1000)effective.sense_y=1000;
-            if(effective.sense_x>1000000)effective.sense_x=1000000;
-            if(effective.sense_y>1000000)effective.sense_y=1000000;
+            effective.sense_x=gs_cursor_sensitivity(gs_cfg.sense_x,gs_cfg.cursor_gain_x_pct);
+            effective.sense_y=gs_cursor_sensitivity(gs_cfg.sense_y,gs_cfg.cursor_gain_y_pct);
             effective.gyro_speed_curve_pct=gs_cfg.cursor_fast_pct;
             effective.anti_deadzone=gs_cfg.cursor_anti_deadzone;
             // Preserve user's chosen game deadzone shape in cursor mode.
@@ -179,18 +173,9 @@ void HidSharedMemoryEntry::Tick() {
         fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,
                             &adjusted_x,&adjusted_y);
     }
-    gs_diag_cursor=gs_active && gs_cfg.cursor_enabled &&
-        gs_cfg.cursor_button<6 &&
-        (physical_buttons&(
-            gs_cfg.cursor_button==0?HidNpadButton_ZL:
-            gs_cfg.cursor_button==1?HidNpadButton_ZR:
-            gs_cfg.cursor_button==2?HidNpadButton_L:
-            gs_cfg.cursor_button==3?HidNpadButton_R:
-            gs_cfg.cursor_button==4?HidNpadButton_X:HidNpadButton_Y));
-    if(fresh && gs_math.mode==3)
-        gs_record_stick_trace(gs_math.latest_ms,adjusted_x,adjusted_y);
-    else if(!gs_cfg.diagnostics_on || !gs_active)
-        gs_record_stick_trace(0,0,0);
+    gs_diag_cursor=cursor_held;
+    gs_record_stick_trace(now,fresh && gs_active?gs_math.mode:0,
+                          adjusted_x,adjusted_y);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
     gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);

@@ -88,10 +88,13 @@ typedef struct {
     uint32_t trace_next;         // insertion index in ring buffer
     uint32_t diag_sequence;      // increments for each distinct motion sample
     uint32_t cursor_held;        // cursor override was used
+    uint32_t trace_mode; // 0=waiting, 1=physical stick, 2=gyro, 3=cursor
+    uint32_t trace_peak_radius; // maximum output observed, including between plotted samples
     GsDiagPoint trace[GS_DIAG_POINTS];
     uint32_t checksum;
 } GyroStickStatus;
 
+uint32_t gs_cursor_sensitivity(uint32_t base, uint32_t ratio);
 GyroStickSettings gs_default_settings(void);
 void gs_seal_settings(GyroStickSettings *);
 bool gs_validate_settings(const GyroStickSettings *);

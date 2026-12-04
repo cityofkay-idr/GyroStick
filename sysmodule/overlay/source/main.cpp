@@ -194,16 +194,15 @@ public:
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
         r->drawRect(cx-radius-8,cy-radius-8,2*radius+16,2*radius+16,color(0x3110));
         r->drawCircle(cx,cy,radius,false,color(0xFEEE));
-        // Show the threshold actually used by the last HID update.
-        // Cursor hold intentionally uses circular AD even if the normal
-        // controller profile uses separate square X/Y deadzones.
+        // Current threshold is shown only while waiting; a recorded trace
+        // may contain different modes and must not be relabelled as live.
         const bool cursor_mode=have_status && status.cursor_held;
         const int ad=(int)(cursor_mode?cfg.cursor_anti_deadzone:
                                       cfg.anti_deadzone)+
                      (int)cfg.anti_deadzone_buffer;
         const int dead_r=(int)(radius*(float)std::min(ad,32600)/32767.0f);
-        if(dead_r>0) {
-            if(!cursor_mode && cfg.deadzone_shape==1) {
+        if(dead_r>0 && (!have_status || status.trace_count==0)) {
+            if(cfg.deadzone_shape==1) {
                 // Independent per-axis threshold: represent the square.
                 r->drawRect(cx-dead_r,cy-dead_r,2*dead_r,1,color(0xF55F));
                 r->drawRect(cx-dead_r,cy+dead_r,2*dead_r,1,color(0xF55F));
@@ -214,33 +213,38 @@ public:
         r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
         r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
         if(have_status && status.trace_count>0) {
-            // Ring start is oldest if the ring is full; else index zero.
             const unsigned count=std::min(status.trace_count,GS_DIAG_POINTS);
+            int prevx=cx,prevy=cy,peakx=0,peaky=0;
             for(unsigned i=0;i<count;i++) {
-                const unsigned idx=(status.trace_next+GS_DIAG_POINTS-count+i)%GS_DIAG_POINTS;
-                const auto &p=status.trace[idx];
-                const int ix=cx+(int)((float)p.input_x*radius/32767.0f);
-                const int iy=cy-(int)((float)p.input_y*radius/32767.0f);
+                const auto &p=status.trace[i];
                 const int ox=cx+(int)((float)p.output_x*radius/32767.0f);
                 const int oy=cy-(int)((float)p.output_y*radius/32767.0f);
-                r->drawCircle(ix,iy,2,true,color(0xFBB5)); // before AD
-                r->drawCircle(ox,oy,i+1==count?5:2,true,
-                              color(i+1==count?0xFF3F:0xA5F9));
+                peakx=std::max(peakx,abs((int)p.output_x));
+                peaky=std::max(peaky,abs((int)p.output_y));
+                if(i) {
+                    const int dx=ox-prevx,dy=oy-prevy;
+                    const int steps=std::max(1,std::max(abs(dx),abs(dy))/4);
+                    for(int j=0;j<steps;j++)
+                        r->drawRect(prevx+dx*j/steps,prevy+dy*j/steps,2,2,color(0xA5F9));
+                }
+                r->drawCircle(ox,oy,i==0||i+1==count?4:2,true,color(i==0?0xFFB5:i+1==count?0xFFFF:0xA5F9));
+                prevx=ox;prevy=oy;
             }
-            const auto &last=status.trace[
-                (status.trace_next+GS_DIAG_POINTS-1)%GS_DIAG_POINTS];
-            const std::string value="X "+std::to_string(last.output_x)+
-                 "   Y "+std::to_string(last.output_y);
-            r->drawString(value.c_str(),false,this->getX()+22,
-                          this->getY()+385,18,color(0xFFFF));
+            const std::string value="Макс. X "+std::to_string(peakx)+"  Y "+std::to_string(peaky);
+            r->drawString(value.c_str(),false,this->getX()+18,this->getY()+385,16,color(0xFFFF));
+            const std::string peak="Пик: "+std::to_string(status.trace_peak_radius)+" / 32767";
+            r->drawString(peak.c_str(),false,this->getX()+18,this->getY()+407,17,color(0xFFFF));
+            const char *mode=status.trace_mode==1?"Стик":status.trace_mode==3?"Гиро + кнопка":"Гиро";
+            const std::string info=std::string(mode)+(count==GS_DIAG_POINTS?" | Запись сохранена":" | Запись...");
+            r->drawString(info.c_str(),false,this->getX()+18,this->getY()+429,16,color(0xFFFF));
         } else {
-            r->drawString("Нет следа: включите запись",false,
-                          this->getX()+20,this->getY()+385,17,color(0xFFFF));
+            r->drawString("Включите тест, закройте меню",false,
+                          this->getX()+18,this->getY()+385,16,color(0xFFFF));
+            r->drawString("Через 3 с начните движение",false,
+                          this->getX()+18,this->getY()+410,16,color(0xFFFF));
         }
-        r->drawString(cursor_mode?"Красный: порог курсора":"Красный: порог игры",false,
-                      this->getX()+18,this->getY()+420,17,color(0xF55F));
-        r->drawString("Жёлтый: до AD / зелёный: после",false,
-                      this->getX()+18,this->getY()+447,16,color(0xFFFF));
+        r->drawString(cursor_mode?"Кнопка: режим активен":"Кнопка: режим не активен",false,
+                      this->getX()+18,this->getY()+452,15,color(0xFFFF));
         r->drawString("B: вернуться в настройки",false,
                       this->getX()+18,this->getY()+475,16,color(0xFFFF));
     }
@@ -562,15 +566,15 @@ public:
         });
         list->addItem(cursor_key);
         slider(list,"Курсор: скорость X","PX",
-               (cfg.cursor_gain_x_pct-10)/9,
-               [](u8 i){write_field(cfg.cursor_gain_x_pct,10+i*9);},
-               [](u8 i){return std::to_string(10+i*9)+"%";},
-               std::to_string(cfg.cursor_gain_x_pct)+"%");
+               (cfg.cursor_gain_x_pct-10)/10,
+               [](u8 i){write_field(cfg.cursor_gain_x_pct,10+i*10);},
+               [](u8 i){return std::to_string(gs_cursor_sensitivity(cfg.sense_x,10+i*10));},
+               std::to_string(gs_cursor_sensitivity(cfg.sense_x,cfg.cursor_gain_x_pct)),40);
         slider(list,"Курсор: скорость Y","PY",
-               (cfg.cursor_gain_y_pct-10)/9,
-               [](u8 i){write_field(cfg.cursor_gain_y_pct,10+i*9);},
-               [](u8 i){return std::to_string(10+i*9)+"%";},
-               std::to_string(cfg.cursor_gain_y_pct)+"%");
+               (cfg.cursor_gain_y_pct-10)/10,
+               [](u8 i){write_field(cfg.cursor_gain_y_pct,10+i*10);},
+               [](u8 i){return std::to_string(gs_cursor_sensitivity(cfg.sense_y,10+i*10));},
+               std::to_string(gs_cursor_sensitivity(cfg.sense_y,cfg.cursor_gain_y_pct)),40);
         slider(list,"Курсор: быстрый поворот","PF",
                cfg.cursor_fast_pct/15,
                [](u8 i){write_field(cfg.cursor_fast_pct,i*15);},
@@ -691,12 +695,12 @@ public:
 
         list->addItem(new tsl::elm::CategoryHeader("ДИАГНОСТИКА СТИКА"));
         auto *diagnostics=new tsl::elm::ToggleListItem(
-            "Запись короткого следа",cfg.diagnostics_on!=0);
+            "Запись теста (5 с)",cfg.diagnostics_on!=0);
         diagnostics->setStateChangedListener([](bool on){
             cfg.diagnostics_on=on;save_cfg();
         });
         list->addItem(diagnostics);
-        auto *diag_page=new tsl::elm::ListItem("Показать круг и след стика","A");
+        auto *diag_page=new tsl::elm::ListItem("Показать результат теста","A");
         diag_page->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             tsl::changeTo<GyroDiagGui>();
@@ -704,7 +708,7 @@ public:
         });
         list->addItem(diag_page);
         list->addItem(new tsl::elm::CategoryHeader(
-            "Запись включайте только для проверки"));
+            "Новый тест: выключить и включить запись"));
 
         list->addItem(new tsl::elm::CategoryHeader("ПРОФИЛИ 1 — 4"));
         for(unsigned profile=1;profile<=4;profile++) {
@@ -755,12 +759,12 @@ public:
     void slider(tsl::elm::List *list,const std::string &title,const char icon[3],
                 u8 progress,std::function<void(u8)> callback,
                 std::function<std::string(u8)> number={},
-                const std::string &initial="") {
-        const u8 actual=progress>20?20:progress;
+                const std::string &initial="",u8 steps=21) {
+        const u8 actual=progress>=steps?steps-1:progress;
         auto *label=new tsl::elm::CategoryHeader(title+
                       (number?": "+(initial.empty()?number(actual):initial):""));
         list->addItem(label);
-        auto *bar=new tsl::elm::StepTrackBar(icon,21);
+        auto *bar=new tsl::elm::StepTrackBar(icon,steps);
         bar->setProgress(actual);
         bar->setValueChangedListener([label,title,callback,number](u8 step){
             if(number)label->setText(title+": "+number(step));

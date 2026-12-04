@@ -47,6 +47,16 @@ int main(void) {
   s.lateral_mode=2;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
   s=gs_default_settings();
 
+  // Cursor sensitivity: legacy values unchanged, new upper limit doubled.
+  assert(gs_cursor_sensitivity(220000,75)==165000);
+  assert(gs_cursor_sensitivity(220000,400)==880000);
+  assert(gs_cursor_sensitivity(1000000,400)==2000000);
+  assert(gs_cursor_sensitivity(1000,10)==1000);
+  GyroStickSettings wide=gs_default_settings();
+  wide.sense_x=2000000;wide.cursor_gain_x_pct=400;wide.cursor_gain_y_pct=400;
+  gs_seal_settings(&wide);assert(gs_validate_settings(&wide));
+  wide.cursor_gain_x_pct=401;gs_seal_settings(&wide);assert(!gs_validate_settings(&wide));
+
   // Diagnostics must remain OFF by default. v7 telemetry is optional.
   GyroStickSettings base8=gs_default_settings();
   assert(base8.diagnostics_on==0);
