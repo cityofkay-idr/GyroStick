@@ -70,16 +70,29 @@ void gs_record_stick_trace(u64 sensor_ms,int x,int y) {
     }
     if(!sensor_ms || sensor_ms==gs_trace_last_sensor_ms)return;
     gs_trace_last_sensor_ms=sensor_ms;
-    auto &p=gs_trace[gs_trace_next];
     const auto clamp16=[](float f)->int16_t {
         if(f>32767.0f)f=32767.0f;
         if(f<(-32767.0f))f=-32767.0f;
         return static_cast<int16_t>(f);
     };
-    p.input_x=clamp16(gs_math.last_pre_x);
-    p.input_y=clamp16(gs_math.last_pre_y);
-    p.output_x=clamp16(static_cast<float>(x));
-    p.output_y=clamp16(static_cast<float>(y));
+    const GsDiagPoint next={
+        clamp16(gs_math.last_pre_x),clamp16(gs_math.last_pre_y),
+        clamp16(static_cast<float>(x)),clamp16(static_cast<float>(y))
+    };
+    if(gs_trace_count) {
+        const auto &prev=gs_trace[
+            (gs_trace_next+GS_DIAG_POINTS-1)%GS_DIAG_POINTS];
+        // Don't overwrite an informative test motion with many identical
+        // "stick centered" frames while the user opens Tesla to photograph.
+        // Keep changes >=24 units in input OR final stick output.
+        const int delta_in=abs((int)next.input_x-(int)prev.input_x)+
+                           abs((int)next.input_y-(int)prev.input_y);
+        const int delta_out=abs((int)next.output_x-(int)prev.output_x)+
+                            abs((int)next.output_y-(int)prev.output_y);
+        if(delta_in<24 && delta_out<24)return;
+    }
+    auto &p=gs_trace[gs_trace_next];
+    p=next;
     gs_trace_next=(gs_trace_next+1)%GS_DIAG_POINTS;
     if(gs_trace_count<GS_DIAG_POINTS)gs_trace_count++;
     gs_diag_sequence++;
