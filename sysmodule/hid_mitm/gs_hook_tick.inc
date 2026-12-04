@@ -145,10 +145,37 @@ void HidSharedMemoryEntry::Tick() {
     int adjusted_x=native_x,adjusted_y=native_y;
     const bool was_patched=gs_patch_enabled;
     bool fresh=false;
+    bool cursor_held=false;
     if(gs_active && have_pad) {
-        fresh=gs_math_apply(&gs_math,&gs_cfg,now,native_x,native_y,
+        // Optional held-button mode keeps the physical button visible
+        // to the game; it only changes the virtual gyro right-stick curve.
+        // No alternate mode is active unless explicitly enabled.
+        GyroStickSettings effective=gs_cfg;
+        const u64 cursor_buttons[6]={
+            HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
+            HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y
+        };
+        cursor_held=effective.cursor_enabled &&
+            effective.cursor_button<6 &&
+            (native_pad.buttons&cursor_buttons[effective.cursor_button]);
+        if(cursor_held) {
+            effective.sense_x=gs_cursor_sensitivity(gs_cfg.sense_x,gs_cfg.cursor_gain_x_pct);
+            effective.sense_y=gs_cursor_sensitivity(gs_cfg.sense_y,gs_cfg.cursor_gain_y_pct);
+            effective.gyro_speed_curve_pct=gs_cfg.cursor_fast_pct;
+            effective.anti_deadzone=gs_cfg.cursor_anti_deadzone;
+            // Preserve user's chosen game deadzone shape in cursor mode.
+            // Per-axis was preferred in real Switch tests; circular remains optional.
+            // Disable angular *acceleration* spikes in cursor mode.
+            // Only the velocity-based curve remains configurable.
+            effective.accel_boost=0;
+        }
+        gs_seal_settings(&effective);
+        fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,
                             &adjusted_x,&adjusted_y);
     }
+    gs_diag_cursor=cursor_held;
+    gs_record_stick_trace(now,fresh && gs_active?gs_math.mode:0,
+                          adjusted_x,adjusted_y);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
     gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);

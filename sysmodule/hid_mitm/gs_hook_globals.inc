@@ -11,6 +11,12 @@ u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
 u32 gs_source_used=0,gs_last_status_counter=0;
+GsDiagPoint gs_trace[GS_DIAG_POINTS]{};
+u32 gs_trace_count=0,gs_trace_next=0,gs_diag_sequence=0;
+u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
+u32 gs_trace_mode=0,gs_trace_peak_radius=0;
+bool gs_trace_armed=false;
+bool gs_diag_cursor=false;
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
@@ -26,7 +32,10 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted))
+        if(!(gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
             return;
         input=converted;
     }
@@ -55,9 +64,49 @@ void gs_load_settings(u64 now_ms) {
         if(request)gs_math_request_calibration(&gs_math);
     }
 }
+// One fixed capture per enable: arm for 3 seconds, then capture 48 samples
+// at 100 ms intervals starting with deliberate stick/gyro output. Freeze until rearmed.
+void gs_record_stick_trace(u64 now_ms,u32 mode,int x,int y) {
+    if(!gs_cfg.diagnostics_on) {
+        gs_trace_count=gs_trace_next=0;
+        gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
+        gs_trace_mode=gs_trace_peak_radius=0;
+        gs_trace_armed=false;
+        return;
+    }
+    if(gs_trace_count>=GS_DIAG_POINTS || !gs_active)return;
+    if(!gs_trace_armed) {
+        gs_trace_armed=true;
+        gs_trace_armed_ms=now_ms;
+    }
+    if(now_ms-gs_trace_armed_ms<3000)return;
+    if(!gs_trace_count) {
+        if((mode!=1 && mode!=3) || (abs(x)<800 && abs(y)<800))return;
+        gs_trace_start_ms=now_ms;
+        gs_trace_mode=mode==1?1:gs_diag_cursor?3:2;
+    }
+    if(mode!=1 && mode!=3)x=y=0;
+    const u32 peak=static_cast<u32>(std::min(32767.0f,hypotf(static_cast<float>(x),static_cast<float>(y))));
+    if(peak>gs_trace_peak_radius)gs_trace_peak_radius=peak;
+    if(gs_trace_count && now_ms-gs_trace_last_ms<100)return;
+    gs_trace_last_ms=now_ms;
+    const auto clamp16=[](float f)->int16_t {
+        if(f>32767.0f)f=32767.0f;
+        if(f<(-32767.0f))f=-32767.0f;
+        return static_cast<int16_t>(f);
+    };
+    gs_trace[gs_trace_count]={
+        clamp16(mode==3?gs_math.last_pre_x:static_cast<float>(x)),
+        clamp16(mode==3?gs_math.last_pre_y:static_cast<float>(y)),
+        clamp16(static_cast<float>(x)),clamp16(static_cast<float>(y))
+    };
+    gs_trace_count++;
+    gs_trace_next=gs_trace_count%GS_DIAG_POINTS;
+    gs_diag_sequence++;
+}
 void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
-       now_ms-gs_status_written_ms<1000) return;
+       now_ms-gs_status_written_ms<(gs_cfg.diagnostics_on?250U:1000U)) return;
     gs_status_written_ms=now_ms;
     GyroStickStatus s{};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
@@ -71,6 +120,14 @@ void gs_write_status(u64 now_ms) {
         ?40000:gs_math.last_input_mrad<0?0:gs_math.last_input_mrad+0.5f);
     s.virtual_radius=static_cast<u32>(gs_math.last_output_radius>32767.0f
         ?32767:gs_math.last_output_radius<0?0:gs_math.last_output_radius+0.5f);
+    s.trace_count=gs_cfg.diagnostics_on?gs_trace_count:0;
+    s.trace_next=gs_trace_next;
+    s.diag_sequence=gs_diag_sequence;
+    s.cursor_held=gs_diag_cursor;
+    s.trace_mode=gs_trace_mode;
+    s.trace_peak_radius=gs_trace_peak_radius;
+    if(gs_cfg.diagnostics_on)
+        memcpy(s.trace,gs_trace,sizeof(gs_trace));
     gs_seal_status(&s);
     // The root config directory may not exist on a fresh installation.
     // Creating only its child silently fails with ENOENT, leaving Tesla

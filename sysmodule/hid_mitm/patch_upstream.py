@@ -69,6 +69,7 @@ replace("source/ring.cpp",
 replace("source/bridge.cpp", '#include "ring.hpp"',
 '''#include "ring.hpp"
 #include <cstdio>
+#include <math.h>
 #include <sys/stat.h>
 extern "C" {
 #include "gyrostick_config.h"
