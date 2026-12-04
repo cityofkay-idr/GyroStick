@@ -233,7 +233,7 @@ public:
         this->setBoundaries(x,y,w,h);
     }
     virtual tsl::elm::Element *requestFocus(
-        tsl::elm::Element *,tsl::elm::FocusDirection) override {
+        tsl::elm::Element *,tsl::FocusDirection) override {
         return nullptr;
     }
 };
@@ -325,7 +325,7 @@ public:
         save->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             if(write_profile_name(slot,value)) {
-                tsl::changeTo<GyroDiagGui>(); // temporary view to confirm save
+                tsl::goBack(); // name persists; reopen menu to refresh labels
             } else message->setValue("Имя пустое или ошибка SD");
             return true;
         });
