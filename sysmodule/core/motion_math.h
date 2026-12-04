@@ -45,6 +45,7 @@ typedef struct {
     uint64_t calibration_first_ms;
     float last_input_mrad;
     float last_output_radius;
+    float last_pre_x,last_pre_y; // combined gyro+gesture before game AD
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);
