@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <string>
 #include <vector>
+#include <array>
 
 namespace {
 GyroStickSettings cfg=gs_default_settings();
@@ -361,6 +362,8 @@ public:
     tsl::elm::ListItem *calibration=nullptr;
     tsl::elm::ListItem *gyro_speed=nullptr;
     tsl::elm::ListItem *stick_radius=nullptr;
+    std::array<std::array<tsl::elm::ListItem*,3>,4> profile_rows{};
+    std::array<std::string,4> profile_names{};
     unsigned frames=0;
     virtual tsl::elm::Element *createUI() override {
         read_cfg();
@@ -693,6 +696,7 @@ public:
         for(unsigned profile=1;profile<=4;profile++) {
             const std::string index=std::to_string(profile);
             const std::string display=read_profile_name(profile);
+            profile_names[profile-1]=display;
             auto *load=new tsl::elm::ListItem(display+": загрузить","A");
             load->setClickListener([load,profile](u64 keys){
                 if(!(keys&HidNpadButton_A))return false;
@@ -715,6 +719,7 @@ public:
                 return true;
             });
             list->addItem(rename);
+            profile_rows[profile-1]={load,save,rename};
         }
 
         list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
@@ -751,6 +756,15 @@ public:
     }
     virtual void update() override {
         if(++frames%60!=0)return;
+        for(unsigned i=0;i<4;i++) {
+            const std::string name=read_profile_name(i+1);
+            if(name!=profile_names[i]) {
+                profile_names[i]=name;
+                if(profile_rows[i][0])profile_rows[i][0]->setText(name+": загрузить");
+                if(profile_rows[i][1])profile_rows[i][1]->setText(name+": сохранить");
+                if(profile_rows[i][2])profile_rows[i][2]->setText(name+": переименовать");
+            }
+        }
         have_status=read_status();
         if(state)state->setValue(have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных",!status.active);
         if(feedback)feedback->setValue(have_status?
