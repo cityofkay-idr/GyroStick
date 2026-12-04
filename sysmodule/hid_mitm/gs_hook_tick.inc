@@ -181,6 +181,18 @@ void HidSharedMemoryEntry::Tick() {
         fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,
                             &adjusted_x,&adjusted_y);
     }
+    gs_diag_cursor=gs_active && gs_cfg.cursor_enabled &&
+        gs_cfg.cursor_button<6 &&
+        (physical_buttons&(
+            gs_cfg.cursor_button==0?HidNpadButton_ZL:
+            gs_cfg.cursor_button==1?HidNpadButton_ZR:
+            gs_cfg.cursor_button==2?HidNpadButton_L:
+            gs_cfg.cursor_button==3?HidNpadButton_R:
+            gs_cfg.cursor_button==4?HidNpadButton_X:HidNpadButton_Y));
+    if(fresh && gs_math.mode==3)
+        gs_record_stick_trace(gs_math.latest_ms,adjusted_x,adjusted_y);
+    else if(!gs_cfg.diagnostics_on || !gs_active)
+        gs_record_stick_trace(0,0,0);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
     gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);
