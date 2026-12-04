@@ -257,8 +257,10 @@ class ProfileRenameGui : public tsl::Gui {
     unsigned slot;
     std::string value;
     size_t letter=0;
+    unsigned group=0;
     tsl::elm::ListItem *label=nullptr;
     tsl::elm::ListItem *choice=nullptr;
+    tsl::elm::ListItem *groups=nullptr;
     tsl::elm::ListItem *message=nullptr;
     // Limited but genuine on-device Cyrillic/Latin character entry.
     static const std::vector<std::string> &alphabet() {
@@ -288,10 +290,24 @@ public:
             "Имя до 24 букв / 48 байт"));
         label=new tsl::elm::ListItem("Название","");
         list->addItem(label);
-        choice=new tsl::elm::ListItem("Выбрать символ (A)",alphabet()[letter]);
-        choice->setClickListener([this](u64 keys){
+        const char *groupnames[]={"A-Z","a-z","0-9","Пробел/знаки",
+                                   "А-Я","а-я"};
+        const size_t starts[]={0,26,52,62,65,98};
+        const size_t ends[]={26,52,62,65,98,131};
+        groups=new tsl::elm::ListItem("Алфавит (A)",groupnames[group]);
+        groups->setClickListener([this,groupnames,starts](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
-            letter=(letter+1)%alphabet().size();
+            group=(group+1)%6;
+            letter=starts[group];
+            groups->setValue(groupnames[group]);
+            choice->setValue(alphabet()[letter]);
+            return true;
+        });
+        list->addItem(groups);
+        choice=new tsl::elm::ListItem("Выбрать символ (A)",alphabet()[letter]);
+        choice->setClickListener([this,starts,ends](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            letter=letter+1<ends[group]?letter+1:starts[group];
             choice->setValue(alphabet()[letter]);
             return true;
         });
