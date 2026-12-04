@@ -8,6 +8,8 @@ on:
       - "sysmodule/core/**"
       - "sysmodule/overlay/**"
       - ".github/workflows/build-hid-mitm.yml"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -70,7 +72,7 @@ jobs:
           grep -q 'GyroPlot' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
 
           grep -q 'deadzone_shape' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
-          grep -q 'Порог точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'Порог игры: точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
