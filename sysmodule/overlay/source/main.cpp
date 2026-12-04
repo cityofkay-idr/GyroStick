@@ -7,6 +7,7 @@
 #include <cstring>
 #include <sys/stat.h>
 #include <string>
+#include <vector>
 
 namespace {
 GyroStickSettings cfg=gs_default_settings();
@@ -23,7 +24,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v4_settings(&temp,static_cast<uint32_t>(bytes),&upgraded)){
         cfg=upgraded;return true;
@@ -78,6 +80,39 @@ u8 gyro_deadzone_index(uint32_t v) {
 // Four numbered, independent snapshots. Profiles contain the complete
 // validated settings. Loading never changes the current enable state
 // or accidentally re-requests sensor calibration.
+std::string profile_name_path(unsigned slot) {
+    return "sdmc:/config/gyrostick/profile"+
+           std::to_string(slot)+".name";
+}
+std::string read_profile_name(unsigned slot) {
+    if(slot<1||slot>4)return "Профиль";
+    const std::string path=profile_name_path(slot);
+    FILE *f=fopen(path.c_str(),"rb");
+    if(!f)return "Профиль "+std::to_string(slot);
+    char buf[65]{};
+    const size_t bytes=fread(buf,1,64,f);
+    fclose(f);
+    if(!bytes || bytes>48)return "Профиль "+std::to_string(slot);
+    for(size_t i=0;i<bytes;i++)
+        if(buf[i]==0||buf[i]=='\n'||buf[i]=='\r')
+            return "Профиль "+std::to_string(slot);
+    return std::string(buf,bytes);
+}
+bool write_profile_name(unsigned slot,const std::string &name) {
+    if(slot<1||slot>4 || name.empty() || name.size()>48)return false;
+    mkdir("sdmc:/config",0777);
+    mkdir("sdmc:/config/gyrostick",0777);
+    const std::string path=profile_name_path(slot);
+    const std::string tmp=path+".tmp";
+    FILE *f=fopen(tmp.c_str(),"wb");
+    if(!f)return false;
+    bool ok=fwrite(name.data(),1,name.size(),f)==name.size();
+    ok=fclose(f)==0&&ok;
+    if(!ok){remove(tmp.c_str());return false;}
+    remove(path.c_str());
+    if(rename(tmp.c_str(),path.c_str())!=0){remove(tmp.c_str());return false;}
+    return true;
+}
 std::string profile_path(unsigned slot) {
     return "sdmc:/config/gyrostick/profile"+
            std::to_string(slot)+".bin";
@@ -111,7 +146,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v4_settings(&value,static_cast<uint32_t>(bytes),&migrated)))
             return false;
@@ -144,6 +180,162 @@ std::string calibration_string(unsigned v){
 }
 void write_field(uint32_t &field,uint32_t v){field=v;save_cfg();}
 }
+
+
+class GyroPlot : public tsl::elm::Element {
+public:
+    virtual void draw(tsl::gfx::Renderer *r) override {
+        // No per-frame SD writes. The MITM worker publishes a short trace
+        // at <=4 Hz only when diagnostics are explicitly enabled.
+        const int cx=this->getX()+this->getWidth()/2;
+        const int cy=this->getY()+223;
+        const int radius=126;
+        const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
+        r->drawRect(cx-radius-8,cy-radius-8,2*radius+16,2*radius+16,color(0x3110));
+        r->drawCircle(cx,cy,radius,false,color(0xFEEE));
+        const int ad=(int)cfg.anti_deadzone+(int)cfg.anti_deadzone_buffer;
+        const int dead_r=(int)(radius*(float)std::min(ad,32767)/32767.0f);
+        if(dead_r>0)r->drawCircle(cx,cy,(u16)dead_r,false,color(0xF55F));
+        r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
+        r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
+        if(have_status && status.trace_count>0) {
+            // Ring start is oldest if the ring is full; else index zero.
+            const unsigned count=std::min(status.trace_count,GS_DIAG_POINTS);
+            for(unsigned i=0;i<count;i++) {
+                const unsigned idx=(status.trace_next+GS_DIAG_POINTS-count+i)%GS_DIAG_POINTS;
+                const auto &p=status.trace[idx];
+                const int ix=cx+(int)((float)p.input_x*radius/32767.0f);
+                const int iy=cy-(int)((float)p.input_y*radius/32767.0f);
+                const int ox=cx+(int)((float)p.output_x*radius/32767.0f);
+                const int oy=cy-(int)((float)p.output_y*radius/32767.0f);
+                r->drawCircle(ix,iy,2,true,color(0xFBB5)); // before AD
+                r->drawCircle(ox,oy,i+1==count?5:2,true,
+                              color(i+1==count?0xFF3F:0xA5F9));
+            }
+            const auto &last=status.trace[
+                (status.trace_next+GS_DIAG_POINTS-1)%GS_DIAG_POINTS];
+            const std::string value="X "+std::to_string(last.output_x)+
+                 "   Y "+std::to_string(last.output_y);
+            r->drawString(value.c_str(),false,this->getX()+22,
+                          this->getY()+385,18,color(0xFFFF));
+        } else {
+            r->drawString("Нет следа: включите запись",false,
+                          this->getX()+20,this->getY()+385,17,color(0xFFFF));
+        }
+        r->drawString("Красный круг: порог игры",false,
+                      this->getX()+18,this->getY()+420,17,color(0xF55F));
+        r->drawString("Жёлтый: до AD / зелёный: после",false,
+                      this->getX()+18,this->getY()+447,16,color(0xFFFF));
+        r->drawString("B: вернуться в настройки",false,
+                      this->getX()+18,this->getY()+475,16,color(0xFFFF));
+    }
+    virtual void layout(u16 x,u16 y,u16 w,u16 h) override {
+        this->setBoundaries(x,y,w,h);
+    }
+    virtual tsl::elm::Element *requestFocus(
+        tsl::elm::Element *,tsl::elm::FocusDirection) override {
+        return nullptr;
+    }
+};
+
+class GyroDiagGui : public tsl::Gui {
+    unsigned frame=0;
+public:
+    virtual tsl::elm::Element *createUI() override {
+        read_cfg();
+        have_status=read_status();
+        auto *base=new tsl::elm::OverlayFrame("GyroStick","Диагностика стика");
+        base->setContent(new GyroPlot());
+        return base;
+    }
+    virtual void update() override {
+        if(++frame%15==0)have_status=read_status();
+    }
+};
+
+class ProfileRenameGui : public tsl::Gui {
+    unsigned slot;
+    std::string value;
+    size_t letter=0;
+    tsl::elm::ListItem *label=nullptr;
+    tsl::elm::ListItem *choice=nullptr;
+    tsl::elm::ListItem *message=nullptr;
+    // Limited but genuine on-device Cyrillic/Latin character entry.
+    static const std::vector<std::string> &alphabet() {
+        static const std::vector<std::string> chars=[]{
+            std::vector<std::string> out;
+            for(char c='A';c<='Z';c++)out.emplace_back(1,c);
+            for(char c='a';c<='z';c++)out.emplace_back(1,c);
+            for(char c='0';c<='9';c++)out.emplace_back(1,c);
+            out.push_back(" ");out.push_back("-");out.push_back("_");
+            const char *ru[]={"А","Б","В","Г","Д","Е","Ё","Ж","З","И","Й",
+                "К","Л","М","Н","О","П","Р","С","Т","У","Ф","Х","Ц",
+                "Ч","Ш","Щ","Ъ","Ы","Ь","Э","Ю","Я","а","б","в","г",
+                "д","е","ё","ж","з","и","й","к","л","м","н","о",
+                "п","р","с","т","у","ф","х","ц","ч","ш","щ","ъ",
+                "ы","ь","э","ю","я"};
+            for(const auto *c:ru)out.emplace_back(c);
+            return out;
+        }();
+        return chars;
+    }
+public:
+    explicit ProfileRenameGui(unsigned n):slot(n) {}
+    virtual tsl::elm::Element *createUI() override {
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","Название профиля");
+        auto *list=new tsl::elm::List();
+        list->addItem(new tsl::elm::CategoryHeader(
+            "Имя до 24 букв / 48 байт"));
+        label=new tsl::elm::ListItem("Название","");
+        list->addItem(label);
+        choice=new tsl::elm::ListItem("Выбрать символ (A)",alphabet()[letter]);
+        choice->setClickListener([this](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            letter=(letter+1)%alphabet().size();
+            choice->setValue(alphabet()[letter]);
+            return true;
+        });
+        list->addItem(choice);
+        auto *add=new tsl::elm::ListItem("Добавить символ","A");
+        add->setClickListener([this](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            const auto &c=alphabet()[letter];
+            if(value.size()+c.size()<=48 && value.size()<48) {
+                value+=c;
+                label->setValue(value);
+            }
+            return true;
+        });
+        list->addItem(add);
+        auto *del=new tsl::elm::ListItem("Удалить последнюю букву","A");
+        del->setClickListener([this](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            if(!value.empty()){
+                size_t i=value.size()-1;
+                while(i>0 && (((unsigned char)value[i]&0xC0)==0x80))--i;
+                value.erase(i);
+                label->setValue(value);
+            }
+            return true;
+        });
+        list->addItem(del);
+        message=new tsl::elm::ListItem("Результат","");
+        list->addItem(message);
+        auto *save=new tsl::elm::ListItem("Сохранить имя","A");
+        save->setClickListener([this](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            if(write_profile_name(slot,value)) {
+                tsl::changeTo<GyroDiagGui>(); // temporary view to confirm save
+            } else message->setValue("Имя пустое или ошибка SD");
+            return true;
+        });
+        list->addItem(save);
+        list->addItem(new tsl::elm::CategoryHeader(
+            "B: назад, имя без изменений"));
+        frame->setContent(list);
+        return frame;
+    }
+};
 
 class GyroGui : public tsl::Gui {
 public:
