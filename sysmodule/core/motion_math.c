@@ -428,6 +428,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     // the game stick deadzone (the previous AD affected gyro only).
     float output_x=m->smoothed_x+m->lateral_filtered;
     float output_y=m->smoothed_y+m->lateral_filtered_y;
+    m->last_pre_x=output_x;
+    m->last_pre_y=output_y;
     const float base_mag=hypotf(output_x,output_y);
     if(base_mag>0.000001f && config->anti_deadzone>0) {
         // The buffer moves just beyond the game's hard threshold,
