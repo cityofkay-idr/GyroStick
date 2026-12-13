@@ -20,6 +20,7 @@ u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
 u32 gs_trace_mode=0,gs_trace_peak_radius=0;
 bool gs_trace_armed=false;
 bool gs_diag_cursor=false;
+GyroStickStatus gs_live{};
 GsMouseMotion gs_mouse_motion{};
 bool gs_mouse_stream=false,gs_mouse_virtual=false;
 u64 gs_mouse_mask=0,gs_mouse_native_sample=0;
@@ -128,8 +129,8 @@ void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
        now_ms-gs_status_written_ms<(gs_cfg.diagnostics_on?250U:1000U)) return;
     gs_status_written_ms=now_ms;
-    GyroStickStatus s{};
-    s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
+    GyroStickStatus s=gs_live;
+    s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
     s.active=gs_active;
     s.source_used=gs_source_used;
     s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_patch_enabled;

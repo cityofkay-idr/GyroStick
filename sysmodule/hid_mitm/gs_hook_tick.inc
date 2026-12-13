@@ -275,6 +275,28 @@ void HidSharedMemoryEntry::Tick() {
             gs_mouse_native_seen=true;
         }
     }
+    // Observe both the requested output and the actual last published mouse
+    // record. No per-frame SD writes; the existing rate limiter applies.
+    gs_live.live_target=gs_cfg.target_stick;
+    gs_live.live_pad=have_pad;
+    gs_live.live_sensor=gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50;
+    const u64 keys_mouse[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
+    const u64 keys_stick[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
+    const u64 key=gs_cfg.target_stick==GS_TARGET_MOUSE?keys_mouse[gs_cfg.mouse_button]:keys_stick[gs_cfg.cursor_button];
+    gs_live.live_key_down=have_pad && (native_pad.buttons&key);
+    gs_live.live_native_x=native_x;gs_live.live_native_y=native_y;
+    gs_live.live_output_x=fresh?adjusted_x:native_x;
+    gs_live.live_output_y=fresh?adjusted_y:native_y;
+    gs_live.live_mouse_virtual=gs_mouse_virtual;
+    gs_live.live_mouse_native=gs_mouse_native_connected;
+    HidMouseState published{};
+    auto *published_view=static_cast<const HidSharedMemory *>(shmemGetAddr(&fake));
+    const bool published_ok=read_latest(published_view->mouse.lifo,published);
+    gs_live.live_mouse_right=published_ok && (published.buttons&HidMouseButton_Right);
+    gs_live.live_mouse_x=published.x;gs_live.live_mouse_y=published.y;
+    gs_live.live_mouse_dx=published.delta_x;gs_live.live_mouse_dy=published.delta_y;
+    gs_live.live_mouse_sample=static_cast<u32>(published.sampling_number);
+    gs_live.live_mouse_attributes=published.attributes;
     gs_last_status_counter++;
     gs_write_status(now);
 }

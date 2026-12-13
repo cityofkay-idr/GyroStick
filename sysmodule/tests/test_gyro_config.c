@@ -130,7 +130,7 @@ int main(void) {
 
   // Ring structure status metadata must reject corrupted indices.
   GyroStickStatus ring={0};
-  ring.magic=GS_CONFIG_MAGIC;ring.version=GS_CONFIG_VERSION;
+  ring.magic=GS_CONFIG_MAGIC;ring.version=GS_STATUS_VERSION;
   ring.trace_count=GS_DIAG_POINTS;ring.trace_next=GS_DIAG_POINTS-1;
   gs_seal_status(&ring);
   assert(gs_validate_status(&ring));
@@ -220,8 +220,11 @@ int main(void) {
   assert(!gs_upgrade_v4_settings(legacy,0,&upgraded));
 
   GyroStickStatus st={0};
-  st.magic=GS_CONFIG_MAGIC;st.version=GS_CONFIG_VERSION;
+  st.magic=GS_CONFIG_MAGIC;st.version=GS_STATUS_VERSION;
   gs_seal_status(&st);assert(gs_validate_status(&st));
-  st.active=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
+  st.live_target=GS_TARGET_MOUSE;st.live_mouse_right=1;gs_seal_status(&st);
+  assert(gs_validate_status(&st));
+  st.live_mouse_right=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
+  st.live_mouse_right=0;st.active=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
   puts("PASS config: defaults, generation, corruption, range, status");
 }

@@ -190,89 +190,78 @@ void write_field(uint32_t &field,uint32_t v){field=v;save_cfg();}
 class GyroPlot : public tsl::elm::Element {
 public:
     virtual void draw(tsl::gfx::Renderer *r) override {
-        // No per-frame SD writes. The MITM worker publishes a short trace
-        // at <=4 Hz only when diagnostics are explicitly enabled.
-        const int cx=this->getX()+this->getWidth()/2;
-        const int cy=this->getY()+223;
-        const int radius=126;
+        const int left=this->getX()+16,top=this->getY();
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
-        r->drawRect(cx-radius-8,cy-radius-8,2*radius+16,2*radius+16,color(0x3110));
-        r->drawCircle(cx,cy,radius,false,color(0xFEEE));
-        // Current threshold is shown only while waiting; a recorded trace
-        // may contain different modes and must not be relabelled as live.
-        const bool cursor_mode=have_status && status.cursor_held;
-        const int ad=(int)(cursor_mode?cfg.cursor_anti_deadzone:
-                                      cfg.anti_deadzone)+
-                     (int)cfg.anti_deadzone_buffer;
-        const int dead_r=(int)(radius*(float)std::min(ad,32600)/32767.0f);
-        if(dead_r>0 && (!have_status || status.trace_count==0)) {
-            if(cfg.deadzone_shape==1) {
-                // Independent per-axis threshold: represent the square.
-                r->drawRect(cx-dead_r,cy-dead_r,2*dead_r,1,color(0xF55F));
-                r->drawRect(cx-dead_r,cy+dead_r,2*dead_r,1,color(0xF55F));
-                r->drawRect(cx-dead_r,cy-dead_r,1,2*dead_r,color(0xF55F));
-                r->drawRect(cx+dead_r,cy-dead_r,1,2*dead_r,color(0xF55F));
-            } else r->drawCircle(cx,cy,(u16)dead_r,false,color(0xF55F));
+        auto line=[&](int y,const std::string &v,u16 c=0xFFFF) {
+            r->drawString(v.c_str(),false,left,top+y,17,color(c));
+        };
+        if(!have_status) {
+            line(36,"Нет свежих данных модуля",0xF55F);
+            line(65,"Запустите игру и включите GyroStick");
+            return;
         }
-        r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
-        r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
-        if(have_status && status.trace_count>0) {
-            const unsigned count=std::min(status.trace_count,GS_DIAG_POINTS);
-            int prevx=cx,prevy=cy,peakx=0,peaky=0;
-            for(unsigned i=0;i<count;i++) {
-                const auto &p=status.trace[i];
-                const int ox=cx+(int)((float)p.output_x*radius/32767.0f);
-                const int oy=cy-(int)((float)p.output_y*radius/32767.0f);
-                peakx=std::max(peakx,abs((int)p.output_x));
-                peaky=std::max(peaky,abs((int)p.output_y));
-                if(i) {
-                    const int dx=ox-prevx,dy=oy-prevy;
-                    const int steps=std::max(1,std::max(abs(dx),abs(dy))/4);
-                    for(int j=0;j<steps;j++)
-                        r->drawRect(prevx+dx*j/steps,prevy+dy*j/steps,2,2,color(0xA5F9));
-                }
-                r->drawCircle(ox,oy,i==0||i+1==count?4:2,true,color(i==0?0xFFB5:i+1==count?0xFFFF:0xA5F9));
-                prevx=ox;prevy=oy;
-            }
-            const std::string value="Макс. X "+std::to_string(peakx)+"  Y "+std::to_string(peaky);
-            r->drawString(value.c_str(),false,this->getX()+18,this->getY()+385,16,color(0xFFFF));
-            const std::string peak="Пик: "+std::to_string(status.trace_peak_radius)+" / 32767";
-            r->drawString(peak.c_str(),false,this->getX()+18,this->getY()+407,17,color(0xFFFF));
-            const char *mode=status.trace_mode==1?"Стик":status.trace_mode==3?"Гиро + кнопка":"Гиро";
-            const std::string info=std::string(mode)+(count==GS_DIAG_POINTS?" | Запись сохранена":" | Запись...");
-            r->drawString(info.c_str(),false,this->getX()+18,this->getY()+429,16,color(0xFFFF));
+        const bool mouse=status.live_target==GS_TARGET_MOUSE;
+        const char *target=mouse?"МЫШЬ":status.live_target==GS_STICK_LEFT?"LS":"RS";
+        line(30,std::string("Режим: ")+target+(status.active?" / ON":" / OFF"));
+        line(58,std::string("Контроллер: ")+(status.live_pad?"OK":"нет")+
+                "   Датчик: "+(status.live_sensor?"OK":"нет"));
+        line(86,"Калибровка: "+calibration_string(status.calibration_state));
+        line(114,std::string("Кнопка: ")+(status.live_key_down?"НАЖАТА":"отпущена")+
+                 "  "+(status.cursor_held?"Режим ON":"Режим OFF"));
+        line(142,"Гиро: "+std::to_string(status.gyro_mrad)+" мрад/с");
+        if(mouse) {
+            line(180,std::string("Виртуальная мышь: ")+(status.live_mouse_virtual?"ON":"OFF"));
+            line(208,std::string("USB-мышь: ")+(status.live_mouse_native?"ON":"OFF"));
+            line(236,"X "+std::to_string(status.live_mouse_x)+"  Y "+std::to_string(status.live_mouse_y));
+            line(264,"dX "+std::to_string(status.live_mouse_dx)+"  dY "+std::to_string(status.live_mouse_dy));
+            line(292,std::string("ПКМ (HID): ")+(status.live_mouse_right?"ON":"OFF"));
+            line(320,"HID # "+std::to_string(status.live_mouse_sample)+
+                     "  attr "+std::to_string(status.live_mouse_attributes));
+            line(368,"Это данные приватного HID игры.");
+            line(396,"Они не доказывают видимость курсора.");
         } else {
-            r->drawString("Включите тест, закройте меню",false,
-                          this->getX()+18,this->getY()+385,16,color(0xFFFF));
-            r->drawString("Через 3 с начните движение",false,
-                          this->getX()+18,this->getY()+410,16,color(0xFFFF));
+            line(180,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
+            line(208,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
+            const int cx=this->getX()+this->getWidth()/2,cy=top+350,radius=104;
+            r->drawCircle(cx,cy,radius,false,color(0xFEEE));
+            r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
+            r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
+            auto point=[&](int x,int y,u16 c) {
+                const int px=cx+std::clamp(x,-32767,32767)*radius/32767;
+                const int py=cy-std::clamp(y,-32767,32767)*radius/32767;
+                r->drawCircle(px,py,6,true,color(c));
+            };
+            point(status.live_native_x,status.live_native_y,0xFFB5);
+            point(status.live_output_x,status.live_output_y,0xA5F9);
+            line(486,"Жёлтый: ST   Зелёный: выход GS/ST");
         }
-        r->drawString(cursor_mode?"Кнопка: режим активен":"Кнопка: режим не активен",false,
-                      this->getX()+18,this->getY()+452,15,color(0xFFFF));
-        r->drawString("B: вернуться в настройки",false,
-                      this->getX()+18,this->getY()+475,16,color(0xFFFF));
+        line(522,cfg.diagnostics_on?"Данные: до 4 Гц":"Данные: до 1 Гц");
+        line(550,"B: назад");
     }
     virtual void layout(u16 x,u16 y,u16 w,u16 h) override {
         this->setBoundaries(x,y,w,h);
     }
-    virtual tsl::elm::Element *requestFocus(
-        tsl::elm::Element *,tsl::FocusDirection) override {
-        return nullptr;
-    }
+    virtual tsl::elm::Element *requestFocus(tsl::elm::Element *,tsl::FocusDirection) override {return nullptr;}
 };
 
 class GyroDiagGui : public tsl::Gui {
-    unsigned frame=0;
+    unsigned frame=0,unchanged=0;
+    uint32_t last_counter=0;
 public:
     virtual tsl::elm::Element *createUI() override {
-        read_cfg();
         have_status=read_status();
-        auto *base=new tsl::elm::OverlayFrame("GyroStick","Диагностика стика");
+        last_counter=status.sample_counter;
+        auto *base=new tsl::elm::OverlayFrame("GyroStick","Текущие данные HID");
         base->setContent(new GyroPlot());
         return base;
     }
     virtual void update() override {
-        if(++frame%15==0)have_status=read_status();
+        if(++frame%15!=0)return;
+        const bool ok=read_status();
+        if(ok && status.sample_counter!=last_counter) {
+            last_counter=status.sample_counter;unchanged=0;
+        } else if(unchanged<16)++unchanged;
+        have_status=ok && unchanged<12;
     }
 };
 
@@ -746,12 +735,12 @@ public:
 
         list->addItem(new tsl::elm::CategoryHeader("ДИАГНОСТИКА СТИКА"));
         auto *diagnostics=new tsl::elm::ToggleListItem(
-            "Запись теста (5 с)",cfg.diagnostics_on!=0);
+            "Частые показания (4 Гц)",cfg.diagnostics_on!=0);
         diagnostics->setStateChangedListener([](bool on){
             cfg.diagnostics_on=on;save_cfg();
         });
         list->addItem(diagnostics);
-        auto *diag_page=new tsl::elm::ListItem("Показать результат теста","A");
+        auto *diag_page=new tsl::elm::ListItem("Текущие данные HID","A");
         diag_page->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             tsl::changeTo<GyroDiagGui>();
@@ -759,7 +748,7 @@ public:
         });
         list->addItem(diag_page);
         list->addItem(new tsl::elm::CategoryHeader(
-            "Новый тест: выключить и включить запись"));
+            "Текущие данные, без ожидания записи"));
 
         list->addItem(new tsl::elm::CategoryHeader("ПРОФИЛИ 1 — 4"));
         for(unsigned profile=1;profile<=4;profile++) {
