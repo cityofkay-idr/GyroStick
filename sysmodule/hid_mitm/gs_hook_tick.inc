@@ -166,6 +166,11 @@ void HidSharedMemoryEntry::Tick() {
     } else {
         const bool changed=!gs_prev_active || gs_cal_source!=gs_source_used || gs_cal_pad!=gs_target_offset;
         if(changed) {
+            if(gs_prev_active && gs_cal_pad!=gs_target_offset) {
+                gs_math.calibration_state=0;
+                for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=0;
+                gs_math.filtering=false;
+            }
             gs_auto.cancel();gs_cal_source=gs_source_used;gs_cal_pad=gs_target_offset;
             if(gs_cfg.auto_calibrate || gs_cfg.target_stick==GS_TARGET_MOUSE)gs_auto.request();
         }
@@ -193,6 +198,8 @@ void HidSharedMemoryEntry::Tick() {
         // to the game; it only changes the virtual gyro stick curve.
         // No alternate mode is active unless explicitly enabled.
         GyroStickSettings effective=gs_cfg;
+        // Removed options stay inert even if an older profile retained them.
+        effective.delay_ms=0;effective.cross_enabled=0;
         const u64 cursor_buttons[6]={
             HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
             HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y

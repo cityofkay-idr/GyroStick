@@ -75,7 +75,9 @@ jobs:
           ! grep -q 'Порог игры: точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'hud_clock' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'drawBackground' sysmodule/hid_mitm/out/package/source/libtesla/include/tesla.hpp
-          grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'number(list,"Мёртвая зона GS",cfg.anti_deadzone,0,32000,50)' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          ! grep -q 'changeTo<GyroGui>()' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'gsDrawBackgroundFrame' sysmodule/hid_mitm/out/package/source/libtesla/include/tesla.hpp
           grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl
           grep -q 'GS_TRIGGER_COMBO' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc

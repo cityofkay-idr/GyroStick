@@ -277,6 +277,7 @@ class ProfileRenameGui : public tsl::Gui {
     std::string value;
     size_t letter=0;
     unsigned group=0;
+    bool back_pending=false;
     tsl::elm::ListItem *label=nullptr;
     tsl::elm::ListItem *choice=nullptr;
     tsl::elm::ListItem *groups=nullptr;
@@ -360,7 +361,7 @@ public:
         save->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             if(write_profile_name(slot,value)) {
-                tsl::goBack(); // name persists; reopen menu to refresh labels
+                back_pending=true; // return only after the callback has finished
             } else message->setValue("Имя пустое или ошибка SD");
             return true;
         });
@@ -370,6 +371,7 @@ public:
         frame->setContent(list);
         return frame;
     }
+    virtual void update() override {if(back_pending){back_pending=false;tsl::goBack();return;}}
 };
 
 // Separate pages: mode edits never push another copy of the root.
@@ -381,10 +383,12 @@ using Item=tsl::elm::ListItem;
 using Clock=std::chrono::steady_clock;
 Clock::time_point last_save{};
 uint32_t last_observed_status=0;
+bool observed_status=false;
 Clock::time_point last_observed_change{};
 bool fresh_status() {
     if(!read_status())return false;
     const auto now=Clock::now();
+    if(!observed_status){observed_status=true;last_observed_status=status.sample_counter;return false;}
     if(status.sample_counter!=last_observed_status) {
         last_observed_status=status.sample_counter;last_observed_change=now;
     }
@@ -456,8 +460,10 @@ class GyroGui : public tsl::Gui {
     bool rebuild_pending=false,back_pending=false;
     unsigned frames=0;
     Item *enabled=nullptr,*calibration=nullptr,*profile_title=nullptr,*slot_name=nullptr;
-    void sub(List *l,const std::string &name,Page p,const std::string &value=">") {
-        action(l,name,value,[p]{tsl::changeTo<GyroGui>(p);});
+    Item *mode_row=nullptr,*hud_row=nullptr,*clock_row=nullptr,*extra_row=nullptr;
+    std::array<Item*,4> profile_rows{};
+    Item *sub(List *l,const std::string &name,Page p,const std::string &value=">") {
+        return action(l,name,value,[p]{tsl::changeTo<GyroGui>(p);});
     }
     void confirm(List *l,const std::string &name,std::function<bool()> fn) {
         auto *i=new Item(name,"A");
@@ -471,23 +477,24 @@ class GyroGui : public tsl::Gui {
 public:
     explicit GyroGui(Page p=Page::Main,unsigned n=0):page(p),slot(n){}
     virtual tsl::elm::Element *createUI() override {
-        enabled=calibration=profile_title=slot_name=nullptr;
+        enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=nullptr;
+        profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
         auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.11 experimental");
         auto *list=new List();
         switch(page) {
         case Page::Main:
             enabled=toggle(list,"GyroStick",cfg.active,false,true);
-            cycle(list,"Режим управления",cfg.target_stick,3,mode_name);
+            mode_row=cycle(list,"Режим управления",cfg.target_stick,3,mode_name);
             profile_title=action(list,"Профили",active_profile?read_profile_name(active_profile):">",[]{tsl::changeTo<GyroGui>(Page::Profiles);});
             calibration=action(list,"Калибровка",have_status?calibration_string(status.calibration_state):"A",[]{
                 commit_field(cfg.calibrate_nonce,cfg.calibrate_nonce+1);
             });
-            toggle(list,"Плавающее окно GS",cfg.hud_stick);
-            toggle(list,"Батарея и время",cfg.hud_clock);
+            hud_row=toggle(list,"Плавающее окно GS",cfg.hud_stick);
+            clock_row=toggle(list,"Батарея и время",cfg.hud_clock);
             sub(list,"Настройки GS",Page::GS);
             sub(list,"Настройки ST",Page::ST);
-            sub(list,"Доп. режим по кнопке",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
+            extra_row=sub(list,"Доп. режим по кнопке",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
             sub(list,"Настройки мыши",Page::Mouse);
             sub(list,"Перемещение X",Page::X);
             sub(list,"Перемещение Y",Page::Y);
@@ -499,7 +506,7 @@ public:
         case Page::Profiles:
             heading(list,"Профили");
             for(unsigned n=1;n<=4;n++) {
-                action(list,read_profile_name(n),profile_exists(n)?(active_profile==n?"Активен":">"):"Пусто",
+                profile_rows[n-1]=action(list,read_profile_name(n),profile_exists(n)?(active_profile==n?"Активен":">"):"Пусто",
                     [n]{tsl::changeTo<GyroGui>(Page::Slot,n);});
             }
             heading(list,"Сохранить в пустой слот = создать");
@@ -595,7 +602,7 @@ public:
     }
     virtual void update() override {
         if(back_pending){back_pending=false;tsl::goBack();return;}
-        if(rebuild_pending || ((page==Page::Main||page==Page::Profiles)&&displayed_generation!=cfg.generation)) {
+        if(rebuild_pending) {
             rebuild_pending=false;rebuildUI();return;
         }
         if(++frames%15)return;
@@ -603,10 +610,18 @@ public:
         if(page==Page::Main) {
             if(have_status && Clock::now()-last_save>std::chrono::seconds(1))cfg.active=status.active;
             if(enabled)enabled->setValue(cfg.active?"ON":"OFF");
+            if(mode_row)mode_row->setValue(mode_name(cfg.target_stick));
+            if(hud_row)hud_row->setValue(cfg.hud_stick?"ON":"OFF");
+            if(clock_row)clock_row->setValue(cfg.hud_clock?"ON":"OFF");
+            if(extra_row)extra_row->setValue(cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
             if(calibration)calibration->setValue(have_status?calibration_string(status.calibration_state):"A");
             if(profile_title)profile_title->setValue(active_profile?read_profile_name(active_profile):">");
         }
-        if(page==Page::Slot && slot_name)slot_name->setValue(read_profile_name(slot));
+        if(page==Page::Slot && slot_name)slot_name->setText(read_profile_name(slot));
+        if(page==Page::Profiles)for(unsigned n=1;n<=4;n++)if(profile_rows[n-1]) {
+            profile_rows[n-1]->setText(read_profile_name(n));
+            profile_rows[n-1]->setValue(profile_exists(n)?(active_profile==n?"Активен":">"):"Пусто");
+        }
     }
     virtual bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
         if(page==Page::Main && (down&HidNpadButton_B) && (cfg.hud_stick||cfg.hud_clock)) {

@@ -35,15 +35,25 @@ one(anchor,anchor+"""
 one("        virtual void onHide() {}", """        virtual void onHide() {}
         virtual bool backgroundEnabled() const { return false; }
         virtual void drawBackground(gfx::Renderer *) {}
+        void gsDrawBackgroundFrame() {
+            auto &r=gfx::Renderer::get();
+            gfx::Renderer::setOpacity(1.0f);
+            r.startFrame();r.clearScreen();
+            this->drawBackground(&r);
+            r.endFrame();
+        }
+        void gsRestoreMenuLayer() {gfx::Renderer::get().gsSetLayerPosition(0,0);}
 """)
 one("            inline void startFrame() {", """            // The existing small overlay layer can be moved without allocating
             // a full-screen framebuffer or a second overlay process.
+            public:
             void gsSetLayerPosition(u16 x,u16 y) {
                 if(cfg::LayerPosX==x && cfg::LayerPosY==y)return;
                 if(R_SUCCEEDED(viSetLayerPosition(&this->m_layer,x,y))) {
                     cfg::LayerPosX=x;cfg::LayerPosY=y;
                 }
             }
+            private:
             inline void startFrame() {""")
 one("            bool overlayOpen = false;", "            bool overlayOpen = false;\n            bool gsBackgroundAllowed = true;")
 one("                        else\n                            eventFire(&shData->comboEvent);",
@@ -67,11 +77,7 @@ one("""        while (shData.running) {
                 { std::scoped_lock lock(shData.dataMutex); allowed=shData.gsBackgroundAllowed; }
                 // This path NEVER requests foreground or dispatches menu input.
                 if(allowed && overlay->backgroundEnabled()) {
-                    auto &r=gfx::Renderer::get();
-                    gfx::Renderer::setOpacity(1.0f);
-                    r.startFrame();r.clearScreen();
-                    overlay->drawBackground(&r);
-                    r.endFrame();
+                    overlay->gsDrawBackgroundFrame();
                     gsBackgroundDrawn=true;
                 } else if(gsBackgroundDrawn) {
                     overlay->clearScreen();gsBackgroundDrawn=false;
@@ -80,7 +86,7 @@ one("""        while (shData.running) {
             }
             if(R_FAILED(wait))break;
             eventClear(&shData.comboEvent);
-            gfx::Renderer::get().gsSetLayerPosition(0,0);
+            overlay->gsRestoreMenuLayer();
             gsBackgroundDrawn=false;
             { std::scoped_lock lock(shData.dataMutex);
               shData.overlayOpen=true;
