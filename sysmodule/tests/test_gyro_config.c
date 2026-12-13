@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==10);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==11);
   assert(s.sense_x==600400 && s.sense_y==600400 && s.gyro_speed_curve_pct==105);
   assert(s.lateral_on==0 && s.lateral_gain==70000 && s.lateral_deadzone_mg==90);
   assert(s.deadzone_mrad==15 && s.anti_deadzone==9840 && s.smoothing_ms==10);
@@ -105,6 +105,7 @@ int main(void) {
   GyroStickSettings recovered8={0};
   assert(gs_upgrade_v8_settings(legacy8,sizeof(legacy8),&recovered8));
   assert(recovered8.target_stick==GS_STICK_RIGHT && gs_validate_settings(&recovered8));
+  save8.cursor_stick_gain_pct=save8.stick_gain_pct;save8.cursor_shape=save8.deadzone_shape;
   gs_seal_settings(&save8);
   assert(memcmp(&save8,&recovered8,sizeof(save8))==0);
   recovered8.target_stick=GS_STICK_LEFT;gs_seal_settings(&recovered8);
@@ -122,11 +123,25 @@ int main(void) {
   legacy9[GS_LEGACY_V9_FIELDS-1]=fnv1a_test((const unsigned char*)legacy9,sizeof(legacy9)-4);
   GyroStickSettings recovered9={0};
   assert(gs_upgrade_v9_settings(legacy9,sizeof(legacy9),&recovered9));
+  save9.cursor_stick_gain_pct=save9.stick_gain_pct;save9.cursor_shape=save9.deadzone_shape;
   gs_seal_settings(&save9);assert(memcmp(&save9,&recovered9,sizeof(save9))==0);
   recovered9.target_stick=GS_TARGET_MOUSE;recovered9.mouse_toggle=1;
   recovered9.mouse_button=3;recovered9.mouse_gain_pct=400;
   gs_seal_settings(&recovered9);assert(gs_validate_settings(&recovered9));
   recovered9.mouse_button=4;gs_seal_settings(&recovered9);assert(!gs_validate_settings(&recovered9));
+
+  GyroStickSettings save10=gs_default_settings();
+  save10.stick_gain_pct=137;save10.deadzone_shape=0;save10.target_stick=GS_TARGET_MOUSE;
+  uint32_t legacy10[GS_LEGACY_V10_FIELDS]={0};
+  memcpy(legacy10,&save10,sizeof(legacy10)-4);
+  legacy10[1]=10;legacy10[2]=sizeof(legacy10);
+  legacy10[GS_LEGACY_V10_FIELDS-1]=fnv1a_test((const unsigned char*)legacy10,sizeof(legacy10)-4);
+  GyroStickSettings upgraded10={0};
+  assert(gs_upgrade_v10_settings(legacy10,sizeof(legacy10),&upgraded10));
+  assert(upgraded10.target_stick==GS_TARGET_MOUSE && upgraded10.cursor_stick_gain_pct==137 &&
+         upgraded10.cursor_shape==0 && upgraded10.auto_calibrate==1);
+  assert(!upgraded10.hud_clock&&!upgraded10.hud_stick);
+  upgraded10.hud_clock=2;gs_seal_settings(&upgraded10);assert(!gs_validate_settings(&upgraded10));
 
   // Ring structure status metadata must reject corrupted indices.
   GyroStickStatus ring={0};

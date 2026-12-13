@@ -59,7 +59,7 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_CONFIG_VERSION 10U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_CONFIG_VERSION 11U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -Fq 'First combine gyroscope and gesture movement' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'gs_upgrade_v4_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
           grep -q 'gs_math_request_calibration' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
@@ -72,7 +72,9 @@ jobs:
           grep -q 'GyroPlot' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
 
           grep -q 'deadzone_shape' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
-          grep -q 'Порог игры: точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          ! grep -q 'Порог игры: точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'hud_clock' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'drawBackground' sysmodule/hid_mitm/out/package/source/libtesla/include/tesla.hpp
           grep -q 'gyro_deadzone_steps' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'Мёртвая зона' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           test -s sysmodule/hid_mitm/out/package/switch/.overlays/GyroStick.ovl

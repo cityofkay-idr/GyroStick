@@ -27,6 +27,12 @@ u64 gs_mouse_mask=0,gs_mouse_native_sample=0;
 bool gs_mouse_native_seen=false,gs_mouse_native_connected=false;
 u32 gs_mouse_source=0;
 size_t gs_mouse_pad=GS_NO_PAD_RING;
+GsAutoCalibration gs_auto{};
+bool gs_cal_request=false,gs_prev_active=false;
+u32 gs_cal_source=0;
+size_t gs_cal_pad=GS_NO_PAD_RING;
+u64 gs_mouse_activate_ms=0;
+bool gs_mouse_activated=false;
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
@@ -42,7 +48,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v10_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
@@ -82,7 +89,7 @@ void gs_load_settings(u64 now_ms) {
             gs_math.yaw_reference_sign=yaw_sign;
             gs_math.yaw_reference_valid=yaw_valid;
         }
-        if(request)gs_math_request_calibration(&gs_math);
+        if(request)gs_cal_request=true;
     }
 }
 // One fixed capture per enable: arm for 3 seconds, then capture 48 samples
@@ -127,7 +134,7 @@ void gs_record_stick_trace(u64 now_ms,u32 mode,int x,int y) {
 }
 void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
-       now_ms-gs_status_written_ms<(gs_cfg.diagnostics_on?250U:1000U)) return;
+       now_ms-gs_status_written_ms<((gs_cfg.diagnostics_on||gs_cfg.hud_stick)?250U:1000U)) return;
     gs_status_written_ms=now_ms;
     GyroStickStatus s=gs_live;
     s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
@@ -136,7 +143,7 @@ void gs_write_status(u64 now_ms) {
     s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_patch_enabled;
     s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
-    s.calibration_state=gs_math.calibration_state;
+    s.calibration_state=gs_auto.pending?1:gs_math.calibration_state;
     s.gyro_mrad=static_cast<u32>(gs_math.last_input_mrad>40000.0f
         ?40000:gs_math.last_input_mrad<0?0:gs_math.last_input_mrad+0.5f);
     s.virtual_radius=static_cast<u32>(gs_math.last_output_radius>32767.0f

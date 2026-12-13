@@ -8,6 +8,7 @@
 #include "ring.hpp"
 #include "gs_stick_target.hpp"
 #include "gs_mouse.hpp"
+#include "gs_auto_calibration.hpp"
 
 struct Pad {
     uint64_t sampling_number;
@@ -80,8 +81,22 @@ static void test_mouse() {
     std::puts("PASS mouse: fractional motion, hold/toggle, release, bounds, monotonic HID");
 }
 
+static void test_auto_calibration() {
+    GsAutoCalibration a;
+    assert(a.due(100));a.request();
+    for(uint64_t t=100;t<400;t+=10)assert(!a.observe(t,.006f,0,0,0,0,9.8f));
+    assert(!a.observe(400,.2f,0,0,0,0,9.8f));assert(a.n==0&&a.pending);
+    for(uint64_t t=410;t<720;t+=10)assert(!a.observe(t,.006f,0,0,0,0,9.8f));
+    assert(a.observe(720,.006f,0,0,0,0,9.8f));
+    assert(std::fabs(a.bias[0]-.006f)<.00001f);
+    assert(!a.due(300719)&&a.due(300720));a.request();
+    assert(!a.observe(300730,.2f,0,0,0,0,9.8f));
+    assert(a.pending&&std::fabs(a.bias[0]-.006f)<.00001f);
+    a.cancel();assert(!a.pending&&a.due(300740));
+    std::puts("PASS auto calibration: stillness, motion rejection, five minutes, preserved bias");
+}
 int main() {
-    test_mouse();
+    test_mouse();test_auto_calibration();
     Ring real{};
     real.header.buffer_count=4;
     real.header.tail=0;

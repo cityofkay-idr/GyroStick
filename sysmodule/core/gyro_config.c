@@ -40,6 +40,7 @@ static GyroStickSettings gs_legacy_defaults(void) {
     s.invert_x=0;s.invert_y=1;
     s.target_stick=GS_STICK_RIGHT;
     s.mouse_gain_pct=100;s.mouse_button=0;s.mouse_toggle=0;
+    s.auto_calibrate=1;s.cursor_stick_gain_pct=s.stick_gain_pct;s.cursor_shape=s.deadzone_shape;
     gs_seal_settings(&s);
     return s;
 }
@@ -56,6 +57,7 @@ GyroStickSettings gs_default_settings(void) {
     s.cursor_enabled=1;s.cursor_button=0;
     s.cursor_gain_x_pct=110;s.cursor_gain_y_pct=70;
     s.cursor_fast_pct=90;s.cursor_anti_deadzone=9800;
+    s.cursor_stick_gain_pct=150;s.cursor_shape=1;
     gs_seal_settings(&s);
     return s;
 }
@@ -89,6 +91,8 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 && s->target_stick<=GS_TARGET_MOUSE &&
        s->mouse_gain_pct>=25 && s->mouse_gain_pct<=400 && s->mouse_button<=3 && s->mouse_toggle<=1 &&
+       s->hud_stick<=1 && s->hud_clock<=1 && s->auto_calibrate<=1 &&
+       s->cursor_stick_gain_pct>=50 && s->cursor_stick_gain_pct<=250 && s->cursor_shape<=1 &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
 // Preserve v4/v5 saved user settings during the v6 format upgrade.
@@ -104,6 +108,8 @@ bool gs_upgrade_v4_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,v4,offsetof(GyroStickSettings,anti_deadzone_buffer));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
@@ -124,6 +130,8 @@ bool gs_upgrade_v5_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     GyroStickSettings upgraded=gs_legacy_defaults();
     // Last v5 data field is calibrate_nonce; its checksum is discarded.
     memcpy(&upgraded,v5,offsetof(GyroStickSettings,lateral_y_on));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
@@ -143,6 +151,8 @@ bool gs_upgrade_v6_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,cross_enabled));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
@@ -159,6 +169,8 @@ bool gs_upgrade_v7_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,diagnostics_on));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
@@ -176,6 +188,8 @@ bool gs_upgrade_v8_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,target_stick));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
@@ -192,12 +206,28 @@ bool gs_upgrade_v9_settings(const void *old_data,uint32_t bytes,GyroStickSetting
        old[GS_LEGACY_V9_FIELDS-2]>GS_STICK_LEFT) return false;
     GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,mouse_gain_pct));
+    upgraded.cursor_stick_gain_pct=upgraded.stick_gain_pct;
+    upgraded.cursor_shape=upgraded.deadzone_shape;
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);
     if(!gs_validate_settings(&upgraded))return false;
     *output=upgraded;
     return true;
+}
+bool gs_upgrade_v10_settings(const void *data,uint32_t bytes,GyroStickSettings *output) {
+    if(!data||!output||bytes!=GS_LEGACY_V10_FIELDS*4)return false;
+    uint32_t old[GS_LEGACY_V10_FIELDS];
+    memcpy(old,data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC||old[1]!=10||old[2]!=sizeof(old)||
+       old[GS_LEGACY_V10_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))return false;
+    GyroStickSettings s=gs_legacy_defaults();
+    memcpy(&s,old,offsetof(GyroStickSettings,hud_stick));
+    s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
+    s.cursor_stick_gain_pct=s.stick_gain_pct;s.cursor_shape=s.deadzone_shape;
+    gs_seal_settings(&s);
+    if(!gs_validate_settings(&s))return false;
+    *output=s;return true;
 }
 void gs_seal_status(GyroStickStatus *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));

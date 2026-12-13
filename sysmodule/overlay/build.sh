@@ -17,10 +17,13 @@ from pathlib import Path
 import sys
 p=Path(sys.argv[1])
 s=p.read_text()
+def one(old,new):
+    global s
+    assert s.count(old)==1, "libtesla anchor changed: "+old[:80]
+    s=s.replace(old,new,1)
 anchor="        virtual void update() {}"
-assert s.count(anchor)==1, "libtesla Gui update anchor changed"
-s=s.replace(anchor, anchor+"""
-        // GyroStick: invoked from update(), outside element input callbacks.
+one(anchor,anchor+"""
+        // Refresh only from update(), never destroy a widget in its callback.
         void rebuildUI() {
             this->removeFocus();
             delete this->m_topElement;
@@ -29,6 +32,59 @@ s=s.replace(anchor, anchor+"""
             this->m_topElement = this->createUI();
         }
 """)
+one("        virtual void onHide() {}", """        virtual void onHide() {}
+        virtual bool backgroundEnabled() const { return false; }
+        virtual void drawBackground(gfx::Renderer *) {}
+""")
+one("            inline void startFrame() {", """            // The existing small overlay layer can be moved without allocating
+            // a full-screen framebuffer or a second overlay process.
+            void gsSetLayerPosition(u16 x,u16 y) {
+                if(cfg::LayerPosX==x && cfg::LayerPosY==y)return;
+                if(R_SUCCEEDED(viSetLayerPosition(&this->m_layer,x,y))) {
+                    cfg::LayerPosX=x;cfg::LayerPosY=y;
+                }
+            }
+            inline void startFrame() {""")
+one("            bool overlayOpen = false;", "            bool overlayOpen = false;\n            bool gsBackgroundAllowed = true;")
+one("                        else\n                            eventFire(&shData->comboEvent);",
+    "                        else {\n                            shData->gsBackgroundAllowed = true;\n                            eventFire(&shData->comboEvent);\n                        }")
+one("                if (R_SUCCEEDED(rc)) {\n                    if (shData->overlayOpen)",
+    "                if (R_SUCCEEDED(rc)) {\n                    { std::scoped_lock lock(shData->dataMutex); shData->gsBackgroundAllowed=false; }\n                    if (shData->overlayOpen)")
+one("""        threadStart(&backgroundThread);
+
+        eventCreate(&shData.comboEvent, false);""",
+    """        eventCreate(&shData.comboEvent, false);
+        threadStart(&backgroundThread);""")
+one("""        while (shData.running) {
+
+            eventWait(&shData.comboEvent, UINT64_MAX);
+            eventClear(&shData.comboEvent);
+            shData.overlayOpen = true;""", """        bool gsBackgroundDrawn=false;
+        while (shData.running) {
+            const Result wait=eventWait(&shData.comboEvent,250000000ULL);
+            if(wait==KERNELRESULT(TimedOut)) {
+                bool allowed;
+                { std::scoped_lock lock(shData.dataMutex); allowed=shData.gsBackgroundAllowed; }
+                // This path NEVER requests foreground or dispatches menu input.
+                if(allowed && overlay->backgroundEnabled()) {
+                    auto &r=gfx::Renderer::get();
+                    gfx::Renderer::setOpacity(1.0f);
+                    r.startFrame();r.clearScreen();
+                    overlay->drawBackground(&r);
+                    r.endFrame();
+                    gsBackgroundDrawn=true;
+                } else if(gsBackgroundDrawn) {
+                    overlay->clearScreen();gsBackgroundDrawn=false;
+                }
+                continue;
+            }
+            if(R_FAILED(wait))break;
+            eventClear(&shData.comboEvent);
+            gfx::Renderer::get().gsSetLayerPosition(0,0);
+            gsBackgroundDrawn=false;
+            { std::scoped_lock lock(shData.dataMutex);
+              shData.overlayOpen=true;
+              shData.keysDownPending=0; }""")
 p.write_text(s)
 PY
 cp "$ROOT/sysmodule/core/gyro_config.h" "$DIR/include/gyro_config.h"
