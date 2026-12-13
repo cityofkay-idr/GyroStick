@@ -25,7 +25,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v9_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
@@ -148,7 +149,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v9_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
@@ -398,18 +400,48 @@ public:
             save_cfg();
         });
         list->addItem(enabled);
-        auto *target=new tsl::elm::ListItem("Управляемый стик",
-            cfg.target_stick==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)");
-        target->setClickListener([target](u64 keys){
+        const auto target_name=[](u32 v)->const char * {
+            return v==GS_TARGET_MOUSE?"Мышь":v==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)";
+        };
+        auto *target=new tsl::elm::ListItem("Режим управления",target_name(cfg.target_stick));
+        target->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             const GyroStickSettings previous=cfg;
             if(read_status()) cfg.active=status.active;
-            cfg.target_stick=cfg.target_stick==GS_STICK_LEFT?GS_STICK_RIGHT:GS_STICK_LEFT;
+            cfg.target_stick=(cfg.target_stick+1)%3;
             if(!save_cfg()){cfg=previous;return true;}
-            target->setValue(cfg.target_stick==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)");
+            tsl::changeTo<GyroGui>();
             return true;
         });
         list->addItem(target);
+        if(cfg.target_stick==GS_TARGET_MOUSE) {
+            static const char *mouse_keys[]={"L","R","ZL","ZR"};
+            auto *key=new tsl::elm::ListItem("Правая кнопка мыши",mouse_keys[cfg.mouse_button]);
+            key->setClickListener([key](u64 keys){
+                if(!(keys&HidNpadButton_A))return false;
+                const auto prev=cfg;
+                if(read_status())cfg.active=status.active;
+                cfg.mouse_button=(cfg.mouse_button+1)%4;
+                if(!save_cfg()){cfg=prev;return true;}
+                key->setValue(mouse_keys[cfg.mouse_button]);return true;
+            });
+            list->addItem(key);
+            auto *toggle=new tsl::elm::ListItem("Действие ПКМ",cfg.mouse_toggle?"Переключатель":"Удержание");
+            toggle->setClickListener([toggle](u64 keys){
+                if(!(keys&HidNpadButton_A))return false;
+                const auto prev=cfg;
+                if(read_status())cfg.active=status.active;
+                cfg.mouse_toggle=!cfg.mouse_toggle;
+                if(!save_cfg()){cfg=prev;return true;}
+                toggle->setValue(cfg.mouse_toggle?"Переключатель":"Удержание");return true;
+            });
+            list->addItem(toggle);
+            slider(list,"Чувствительность мыши","MS",(cfg.mouse_gain_pct-25)/25,
+                [](u8 i){write_field(cfg.mouse_gain_pct,25+i*25);},
+                [](u8 i){return std::to_string(25+i*25)+"%";},
+                std::to_string(cfg.mouse_gain_pct)+"%",16);
+            list->addItem(new tsl::elm::CategoryHeader("ПКМ заменяет выбранную кнопку"));
+        }
         list->addItem(new tsl::elm::CategoryHeader("Стик ИЛИ датчики"));
         state=new tsl::elm::ListItem("Работа",have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных");
         list->addItem(state);

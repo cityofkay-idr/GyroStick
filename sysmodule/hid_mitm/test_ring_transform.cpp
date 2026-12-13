@@ -7,6 +7,7 @@
 #include <cstring>
 #include "ring.hpp"
 #include "gs_stick_target.hpp"
+#include "gs_mouse.hpp"
 
 struct Pad {
     uint64_t sampling_number;
@@ -25,7 +26,62 @@ static void patch(void *ptr,void *ctx) {
     gs_apply_stick_delta(state,p.left,p.x,p.y);
 }
 
+struct Mouse {
+    uint64_t sampling_number;
+    int32_t x,y,delta_x,delta_y,wheel_delta_x,wheel_delta_y;
+    uint32_t buttons,attributes;
+};
+struct MouseEntry {uint64_t sampling_number;Mouse state;};
+struct MouseRing {gyro::Header header;MouseEntry storage[17];};
+static void test_mouse() {
+    GsMouseMotion m;
+    m.step(100,0,0,100,true,false,true);assert(!m.right);
+    m.step(105,0,0,100,false,false,true);assert(!m.right);
+    m.step(110,1000,-500,100,true,false,true);
+    assert(m.right && m.dx==5 && m.dy==-2 && m.x==645 && m.y==358);
+    m.step(115,1000,-500,100,false,false,true);
+    assert(!m.right && m.dx==5 && m.dy==-3);
+    m.reset();
+    m.step(200,0,0,100,false,true,true);
+    m.step(205,0,0,100,true,true,true);assert(m.right);
+    m.step(210,0,0,100,true,true,true);assert(m.right);
+    m.step(215,0,0,100,false,true,true);assert(m.right);
+    m.step(220,0,0,100,true,true,true);assert(!m.right);
+    m.step(225,0,0,100,false,true,true);
+    m.step(230,0,0,100,true,true,true);assert(m.right);
+    m.step(235,1000,1000,100,true,true,false);
+    assert(!m.right && m.dx==0 && m.dy==0);
+    m.step(240,0,0,100,true,true,true);assert(!m.right);
+    m.step(245,0,0,100,false,true,true);
+    m.step(250,0,0,100,true,true,true);assert(m.right);
+    m.step(400,1000,1000,400,false,true,true);assert(m.dx==0 && m.dy==0);
+    m.x=1278;m.y=1;
+    m.step(405,1000,-1000,400,false,true,true);
+    assert(m.x==1279 && m.y==0 && m.dx==20 && m.dy==-20);
+
+    MouseRing ring{};
+    Mouse out{};out.x=640;out.y=360;out.buttons=2;out.attributes=2;
+    gs_mouse_append(ring,out);
+    assert(ring.header.count==1 && ring.header.buffer_count==17);
+    auto state=ring.storage[ring.header.tail].state;
+    assert(state.sampling_number==1 && state.buttons==2);
+    out.buttons=0;out.delta_x=0;out.delta_y=0;
+    gs_mouse_append(ring,out);
+    state=ring.storage[ring.header.tail].state;
+    assert(state.sampling_number==2 && state.buttons==0);
+    out.sampling_number=800;out.buttons=1;out.delta_x=9;
+    gs_mouse_append(ring,out);
+    state=ring.storage[ring.header.tail].state;
+    assert(state.sampling_number==3 && state.buttons==1 && state.delta_x==9);
+    for(int i=0;i<40;i++)gs_mouse_append(ring,out);
+    assert(ring.header.count==16);
+    assert(ring.storage[ring.header.tail].state.sampling_number==43);
+    assert(ring.storage[ring.header.tail].sampling_number==86);
+    std::puts("PASS mouse: fractional motion, hold/toggle, release, bounds, monotonic HID");
+}
+
 int main() {
+    test_mouse();
     Ring real{};
     real.header.buffer_count=4;
     real.header.tail=0;

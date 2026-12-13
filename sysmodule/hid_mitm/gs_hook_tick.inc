@@ -8,6 +8,9 @@ void HidSharedMemoryEntry::Tick() {
         gs_source_used=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
+        gs_mouse_motion=GsMouseMotion{};
+        gs_mouse_stream=gs_mouse_virtual=gs_mouse_native_seen=gs_mouse_native_connected=false;
+        gs_mouse_mask=0;gs_mouse_source=0;gs_mouse_pad=GS_NO_PAD_RING;
     }
     gs_load_settings(now);
 
@@ -161,7 +164,7 @@ void HidSharedMemoryEntry::Tick() {
     int adjusted_x=native_x,adjusted_y=native_y;
     bool fresh=false;
     bool cursor_held=false;
-    if(gs_active && have_pad) {
+    if(gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
         // Optional held-button mode keeps the physical button visible
         // to the game; it only changes the virtual gyro stick curve.
         // No alternate mode is active unless explicitly enabled.
@@ -199,7 +202,71 @@ void HidSharedMemoryEntry::Tick() {
     // The separate 'fresh' bit tells Tesla whether output is currently live.
     // Preserve the published sampling sequence across mode changes. The next
     // native sample carries the new stick value without replaying old buttons.
-    mirror_view(real,false,gs_patch_enabled);
+    // Mouse is a separate output path. Both analog sticks remain physical.
+    HidMouseState native_mouse{};
+    const bool read_mouse=read_latest(real->mouse.lifo,native_mouse);
+    if(read_mouse) gs_mouse_native_connected=(native_mouse.attributes&HidMouseAttribute_IsConnected)!=0;
+    else if(!__atomic_load_n(&real->mouse.lifo.header.count,__ATOMIC_ACQUIRE))
+        gs_mouse_native_connected=false;
+    const bool mouse_wanted=gs_active && have_pad && gs_cfg.target_stick==GS_TARGET_MOUSE &&
+                            !gs_mouse_native_connected;
+    const bool was_mouse_virtual=gs_mouse_virtual;
+    gs_mouse_virtual=mouse_wanted;
+    gs_mouse_mask=0;
+    if(mouse_wanted) {
+        if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset)
+            gs_mouse_motion.reset();
+        gs_mouse_source=gs_source_used;gs_mouse_pad=gs_target_offset;
+        // Reuse only the calibrated gyro-rate filter. No stick deadzone, no
+        // acceleration gestures, no stick takeover and no cursor curve.
+        GyroStickSettings rate=gs_cfg;
+        rate.sense_x=rate.sense_y=1000;
+        rate.anti_deadzone=rate.anti_deadzone_buffer=0;
+        rate.lateral_on=rate.lateral_y_on=rate.cross_enabled=0;
+        rate.gyro_speed_curve_pct=rate.accel_boost=rate.delay_ms=0;
+        gs_seal_settings(&rate);
+        int vx=0,vy=0;
+        const bool motion_ok=gs_math_apply(&gs_math,&rate,now,0,0,&vx,&vy) &&
+                             gs_math.calibration_state!=1;
+        const u64 keys[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
+        gs_mouse_mask=keys[gs_cfg.mouse_button];
+        const bool chord=(native_pad.buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
+        gs_mouse_motion.step(now,vx,-vy,gs_cfg.mouse_gain_pct,
+                             (native_pad.buttons&gs_mouse_mask)!=0,
+                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord);
+        gs_mouse_stream=true;
+    } else gs_mouse_motion.reset();
+    // Skip the native mouse ring only after taking ownership, until the
+    // current game's private HID view is retired. This keeps mouse samples
+    // monotonic across virtual/native transitions.
+    mirror_view(real,false,gs_patch_enabled||gs_mouse_mask!=0,gs_mouse_stream);
+    if(gs_mouse_stream) {
+        auto *view=static_cast<HidSharedMemory *>(shmemGetAddr(&fake));
+        if(mouse_wanted) {
+            HidMouseState out{};
+            out.x=gs_mouse_motion.x;out.y=gs_mouse_motion.y;
+            out.delta_x=gs_mouse_motion.dx;out.delta_y=gs_mouse_motion.dy;
+            out.buttons=gs_mouse_motion.right?HidMouseButton_Right:0;
+            out.attributes=HidMouseAttribute_IsConnected;
+            gs_mouse_append(view->mouse.lifo,out);
+        } else if(was_mouse_virtual) {
+            // Explicit release even when there is no real mouse.
+            HidMouseState out{};
+            out.x=gs_mouse_motion.x;out.y=gs_mouse_motion.y;
+            out.attributes=HidMouseAttribute_IsConnected;
+            gs_mouse_append(view->mouse.lifo,out);
+            gs_mouse_native_seen=false;
+        } else if(read_mouse && (!gs_mouse_native_seen || native_mouse.sampling_number!=gs_mouse_native_sample)) {
+            gs_mouse_native_sample=native_mouse.sampling_number;
+            gs_mouse_native_seen=true;
+            gs_mouse_append(view->mouse.lifo,native_mouse);
+        } else if(!read_mouse && !gs_mouse_native_seen &&
+                  !__atomic_load_n(&real->mouse.lifo.header.count,__ATOMIC_ACQUIRE)) {
+            HidMouseState out{};
+            gs_mouse_append(view->mouse.lifo,out);
+            gs_mouse_native_seen=true;
+        }
+    }
     gs_last_status_counter++;
     gs_write_status(now);
 }

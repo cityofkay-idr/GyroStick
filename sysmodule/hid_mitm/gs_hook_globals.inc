@@ -20,6 +20,12 @@ u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
 u32 gs_trace_mode=0,gs_trace_peak_radius=0;
 bool gs_trace_armed=false;
 bool gs_diag_cursor=false;
+GsMouseMotion gs_mouse_motion{};
+bool gs_mouse_stream=false,gs_mouse_virtual=false;
+u64 gs_mouse_mask=0,gs_mouse_native_sample=0;
+bool gs_mouse_native_seen=false,gs_mouse_native_connected=false;
+u32 gs_mouse_source=0;
+size_t gs_mouse_pad=GS_NO_PAD_RING;
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
@@ -35,7 +41,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
@@ -59,6 +66,10 @@ void gs_load_settings(u64 now_ms) {
             gs_trace_armed=false;
             gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
         }
+        // Reset mouse latches on setting changes, without changing the HID sequence.
+        if(input.target_stick!=gs_cfg.target_stick || input.mouse_button!=gs_cfg.mouse_button ||
+           input.mouse_toggle!=gs_cfg.mouse_toggle || input.source!=gs_cfg.source ||
+           input.active!=gs_cfg.active) gs_mouse_motion.reset();
         gs_loaded_generation=input.generation;
         gs_cfg=input;
         // Never auto-enable a new boot from saved settings.
@@ -121,7 +132,7 @@ void gs_write_status(u64 now_ms) {
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
     s.active=gs_active;
     s.source_used=gs_source_used;
-    s.fresh=gs_patch_enabled;
+    s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_patch_enabled;
     s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
     s.calibration_state=gs_math.calibration_state;
@@ -132,7 +143,7 @@ void gs_write_status(u64 now_ms) {
     s.trace_count=gs_cfg.diagnostics_on?gs_trace_count:0;
     s.trace_next=gs_trace_next;
     s.diag_sequence=gs_diag_sequence;
-    s.cursor_held=gs_diag_cursor;
+    s.cursor_held=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_motion.right:gs_diag_cursor;
     s.trace_mode=gs_trace_mode;
     s.trace_peak_radius=gs_trace_peak_radius;
     if(gs_cfg.diagnostics_on)
@@ -149,5 +160,8 @@ void gs_write_status(u64 now_ms) {
 void gs_patch_state(void *state,void *) {
     auto *pad=static_cast<HidNpadCommonState *>(state);
     if(!(pad->attributes&HidNpadAttribute_IsConnected)) return;
-    gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
+    if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+        // Only the assigned shoulder button is repurposed, never Plus or Minus.
+        pad->buttons &= ~gs_mouse_mask;
+    } else gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }

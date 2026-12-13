@@ -72,6 +72,7 @@ replace("source/bridge.cpp", '#include "ring.hpp"',
 #include <math.h>
 #include <sys/stat.h>
 #include "gs_stick_target.hpp"
+#include "gs_mouse.hpp"
 extern "C" {
 #include "gyrostick_config.h"
 #include "gyrostick_motion_math.h"
@@ -95,7 +96,7 @@ bool gs_target_ring(size_t offset) {
 replace("source/bridge.cpp",
 '''void mirror_view(const HidSharedMemory *real,bool keep_motion=false) {''',
 '''void mirror_view(const HidSharedMemory *real,bool keep_motion=false,
-                 bool inject=false) {''')
+                 bool inject=false,bool own_mouse=false) {''')
 
 replace("source/bridge.cpp",
 '''            if (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity)
@@ -103,7 +104,8 @@ replace("source/bridge.cpp",
 '''            const bool target=gs_target_ring(r.offset);
             // Never reset a published input ring for a stick-mode transition.
             // Preserve button history; the next native sample carries the new output.
-            if (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity)
+            if (!(own_mouse && r.offset==offsetof(HidSharedMemory,mouse.lifo)) &&
+                (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity))
                 gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
                     nullptr,nullptr,nullptr,
                     (inject && target) ? gs_patch_state : nullptr,nullptr);''')
@@ -160,6 +162,7 @@ for filename,relative in {
     "gyrostick_motion_math.c": "core/motion_math.c",
     "gs_hook_globals.inc": "hid_mitm/gs_hook_globals.inc",
     "gs_stick_target.hpp": "hid_mitm/gs_stick_target.hpp",
+    "gs_mouse.hpp": "hid_mitm/gs_mouse.hpp",
     "gs_hook_tick.inc": "hid_mitm/gs_hook_tick.inc",
 }.items():
     (source/filename).write_bytes((project/relative).read_bytes())
