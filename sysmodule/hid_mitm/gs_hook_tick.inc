@@ -214,8 +214,14 @@ void HidSharedMemoryEntry::Tick() {
     gs_mouse_virtual=mouse_wanted;
     gs_mouse_mask=0;
     if(mouse_wanted) {
-        if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset)
+        if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset) {
             gs_mouse_motion.reset();
+            // Mouse integrates velocity, so even small bias causes constant
+            // travel. Require the existing stationary calibration on entry.
+            gs_math_request_calibration(&gs_math);
+        }
+        if(gs_math.calibration_state==0 && gs_math.count)
+            gs_math_request_calibration(&gs_math);
         gs_mouse_source=gs_source_used;gs_mouse_pad=gs_target_offset;
         // Reuse only the calibrated gyro-rate filter. No stick deadzone, no
         // acceleration gestures, no stick takeover and no cursor curve.
@@ -227,7 +233,9 @@ void HidSharedMemoryEntry::Tick() {
         gs_seal_settings(&rate);
         int vx=0,vy=0;
         const bool motion_ok=gs_math_apply(&gs_math,&rate,now,0,0,&vx,&vy) &&
-                             gs_math.calibration_state!=1;
+                             gs_math.calibration_state==2 &&
+                             gs_math.count && now>=gs_math.latest_ms &&
+                             now-gs_math.latest_ms<=50;
         const u64 keys[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
         gs_mouse_mask=keys[gs_cfg.mouse_button];
         const bool chord=(native_pad.buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;

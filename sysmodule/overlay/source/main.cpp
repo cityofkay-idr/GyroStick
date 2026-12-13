@@ -387,10 +387,14 @@ public:
     std::array<std::array<tsl::elm::ListItem*,3>,4> profile_rows{};
     std::array<std::string,4> profile_names{};
     unsigned frames=0;
+    bool rebuild_pending=false,first_create=true;
     virtual tsl::elm::Element *createUI() override {
-        read_cfg();
-        have_status=read_status();
-        if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
+        if(first_create) {
+            read_cfg();
+            have_status=read_status();
+            if(have_status) cfg.active=status.active;
+            first_create=false;
+        }
         auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Точная наводка v0.10 (черновик)");
         auto *list=new tsl::elm::List();
         auto *enabled=new tsl::elm::ToggleListItem("GyroStick",have_status?
@@ -404,13 +408,13 @@ public:
             return v==GS_TARGET_MOUSE?"Мышь":v==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)";
         };
         auto *target=new tsl::elm::ListItem("Режим управления",target_name(cfg.target_stick));
-        target->setClickListener([](u64 keys){
+        target->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             const GyroStickSettings previous=cfg;
             if(read_status()) cfg.active=status.active;
             cfg.target_stick=(cfg.target_stick+1)%3;
             if(!save_cfg()){cfg=previous;return true;}
-            tsl::changeTo<GyroGui>();
+            rebuild_pending=true; // refresh in place after the input callback returns
             return true;
         });
         list->addItem(target);
@@ -763,9 +767,9 @@ public:
             const std::string display=read_profile_name(profile);
             profile_names[profile-1]=display;
             auto *load=new tsl::elm::ListItem(display+": загрузить","A");
-            load->setClickListener([load,profile](u64 keys){
+            load->setClickListener([this,load,profile](u64 keys){
                 if(!(keys&HidNpadButton_A))return false;
-                if(read_profile(profile))tsl::changeTo<GyroGui>();
+                if(read_profile(profile))rebuild_pending=true;
                 else load->setValue("Нет файла/ошибка");
                 return true;
             });
@@ -790,13 +794,14 @@ public:
         list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
         list->addItem(new tsl::elm::CategoryHeader("Tesla: L + вниз + R3"));
         auto *defaults=new tsl::elm::ListItem("Сброс: Astroneer","A");
-        defaults->setClickListener([](u64 keys){
+        defaults->setClickListener([this](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
+            const auto previous=cfg;
             const uint32_t next=cfg.generation+1;
             cfg=gs_default_settings();
             cfg.generation=next;
-            save_cfg();
-            tsl::changeTo<GyroGui>();
+            if(save_cfg())rebuild_pending=true;
+            else cfg=previous;
             return true;
         });
         list->addItem(defaults);
@@ -820,6 +825,11 @@ public:
         list->addItem(bar);
     }
     virtual void update() override {
+        if(rebuild_pending) {
+            rebuild_pending=false;
+            rebuildUI(); // same Gui, no extra back-stack entry or stale focus
+            return;
+        }
         if(++frames%60!=0)return;
         for(unsigned i=0;i<4;i++) {
             const std::string name=read_profile_name(i+1);

@@ -10,6 +10,27 @@ fi
 git -C "$DIR/vendor/libtesla" fetch --depth=1 origin "$SDK_LIBTESLA"
 git -C "$DIR/vendor/libtesla" checkout --force --detach "$SDK_LIBTESLA"
 test "$(git -C "$DIR/vendor/libtesla" rev-parse HEAD)" = "$SDK_LIBTESLA"
+# Rebuild the current page only between input and drawing. Never push a
+# duplicate root Gui to refresh settings. Keep the patched GPL source in artifact.
+python3 - "$DIR/vendor/libtesla/include/tesla.hpp" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+anchor="        virtual void update() {}"
+assert s.count(anchor)==1, "libtesla Gui update anchor changed"
+s=s.replace(anchor, anchor+"""
+        // GyroStick: invoked from update(), outside element input callbacks.
+        void rebuildUI() {
+            this->removeFocus();
+            delete this->m_topElement;
+            this->m_topElement = nullptr;
+            this->m_initialFocusSet = false;
+            this->m_topElement = this->createUI();
+        }
+""")
+p.write_text(s)
+PY
 cp "$ROOT/sysmodule/core/gyro_config.h" "$DIR/include/gyro_config.h"
 cp "$ROOT/sysmodule/core/gyro_config.c" "$DIR/source/gyro_config.c"
 make -C "$DIR" -j2
