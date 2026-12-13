@@ -11,11 +11,20 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==10);
-  assert(s.sense_x>100000 && s.lateral_on==0 && s.lateral_gain>0);
-  assert(s.deadzone_mrad==3 && s.anti_deadzone==4800 && s.smoothing_ms==12);
-  assert(s.anti_deadzone_buffer==250 && s.orientation_mode==0 &&
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==10);
+  assert(s.sense_x==600400 && s.sense_y==600400 && s.gyro_speed_curve_pct==105);
+  assert(s.lateral_on==0 && s.lateral_gain==70000 && s.lateral_deadzone_mg==90);
+  assert(s.deadzone_mrad==15 && s.anti_deadzone==9840 && s.smoothing_ms==10);
+  assert(s.anti_deadzone_buffer==200 && s.orientation_mode==0 &&
          s.deadzone_shape==1 && s.calibrate_nonce==0);
+  assert(s.stick_gate==800 && s.accel_boost==20 && s.cross_enabled==0);
+  assert(s.invert_x==1 && s.invert_y==0);
+  assert(s.cursor_enabled==1 && s.cursor_button==0);
+  assert(s.cursor_gain_x_pct==110 && s.cursor_gain_y_pct==70);
+  assert(gs_cursor_sensitivity(s.sense_x,s.cursor_gain_x_pct)==660440);
+  assert(gs_cursor_sensitivity(s.sense_y,s.cursor_gain_y_pct)==420280);
+  assert(s.cursor_fast_pct==90 && s.cursor_anti_deadzone==9800);
+  puts("PASS Astroneer: exact GS/ST, inversion, deadzones and ZL preset");
   s.anti_deadzone=32000;gs_seal_settings(&s);assert(gs_validate_settings(&s));
   s.anti_deadzone=32001;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
   s=gs_default_settings();
@@ -129,12 +138,12 @@ int main(void) {
   gs_seal_status(&ring);
   assert(!gs_validate_status(&ring));
 
-  // v7 controls are disabled by default, with independent cursor values.
+  // Astroneer enables the ZL preset; old migrations keep their prior defaults.
   GyroStickSettings v7=gs_default_settings();
   assert(v7.cross_enabled==0 && v7.cross_x_to_y==100 &&
-         v7.cross_y_to_x==100 && v7.cursor_enabled==0);
-  assert(v7.cursor_button==0 && v7.cursor_gain_x_pct==75 &&
-         v7.cursor_gain_y_pct==75 && v7.cursor_fast_pct==0);
+         v7.cross_y_to_x==100 && v7.cursor_enabled==1);
+  assert(v7.cursor_button==0 && v7.cursor_gain_x_pct==110 &&
+         v7.cursor_gain_y_pct==70 && v7.cursor_fast_pct==90);
   v7.cross_x_to_y=201;gs_seal_settings(&v7);assert(!gs_validate_settings(&v7));
   v7=gs_default_settings();
   v7.cursor_button=6;gs_seal_settings(&v7);assert(!gs_validate_settings(&v7));
@@ -161,6 +170,7 @@ int main(void) {
   assert(upgraded_v6.lateral_gain_y==150000 &&
          upgraded_v6.anti_deadzone==14200 && upgraded_v6.generation==88);
   assert(upgraded_v6.cross_enabled==0 && upgraded_v6.cursor_enabled==0);
+  assert(upgraded_v6.cursor_gain_x_pct==75 && upgraded_v6.cursor_gain_y_pct==75 && upgraded_v6.cursor_anti_deadzone==4800);
   legacy_v6[11]^=1;
   assert(!gs_upgrade_v6_settings(legacy_v6,sizeof(legacy_v6),&upgraded_v6));
 
@@ -204,6 +214,7 @@ int main(void) {
   assert(gs_validate_settings(&upgraded) && upgraded.generation==42);
   assert(upgraded.sense_x==358000 && upgraded.anti_deadzone==13000);
   assert(upgraded.invert_x==1 && upgraded.orientation_mode==0);
+  assert(upgraded.anti_deadzone_buffer==250);
   legacy[7]^=1;
   assert(!gs_upgrade_v4_settings(legacy,sizeof(legacy),&upgraded));
   assert(!gs_upgrade_v4_settings(legacy,0,&upgraded));

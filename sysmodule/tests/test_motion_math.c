@@ -5,8 +5,21 @@
 
 static void seal(GyroStickSettings *c) { gs_seal_settings(c); assert(gs_validate_settings(c)); }
 
+// Preserve the exact baseline for every historical mathematical assertion.
+// The user preset is tested independently below.
+static GyroStickSettings regression_settings(void) {
+    GyroStickSettings c=gs_default_settings();
+    c.sense_x=c.sense_y=220000;c.gyro_speed_curve_pct=100;
+    c.deadzone_mrad=3;c.smoothing_ms=12;c.anti_deadzone=4800;
+    c.anti_deadzone_buffer=250;c.stick_gain_pct=100;c.accel_boost=0;
+    c.invert_x=0;c.invert_y=1;c.cursor_enabled=0;
+    c.cursor_gain_x_pct=c.cursor_gain_y_pct=75;
+    c.cursor_fast_pct=0;c.cursor_anti_deadzone=4800;
+    seal(&c);
+    return c;
+}
 int main(void) {
-    GyroStickSettings cfg=gs_default_settings();
+    GyroStickSettings cfg=regression_settings();
     GsMotionMath m={0};
     GsMotion gyro={.timestamp_ms=1000,.wx=0.0f,.wy=0.20f,
                    .wz=0.0f,.ax=0,.ay=0,.az=9.8f,.valid=true};
@@ -241,7 +254,7 @@ int main(void) {
     // v0.8 micro-aim: an extremely slow real turn should not vanish
     // behind either the sensor deadzone or the game's stick deadzone.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     assert(cfg.deadzone_mrad==3 && cfg.anti_deadzone==4800 &&
            cfg.lateral_on==0 && cfg.smoothing_ms==12);
     cfg.sense_x=220000;
@@ -319,7 +332,7 @@ int main(void) {
     // Full-range anti-deadzone 32000: a very small gyro signal should
     // escape a very large game stick deadzone, still bounded to 32767.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     cfg.anti_deadzone=32000;
     cfg.anti_deadzone_buffer=300;
     cfg.deadzone_shape=0;
@@ -434,7 +447,7 @@ int main(void) {
     // v0.10: two independent translations from gravity-compensated linear
     // acceleration, without needing any rotation of the console.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     cfg.lateral_on=1;
     cfg.lateral_axis=0;       // side to side follows accelerometer X
     cfg.lateral_invert=0;
@@ -526,7 +539,7 @@ int main(void) {
     // Cross-axis correction: constant leakage during horizontal yaw
     // should be removed by a user-calibrated X->Y coefficient.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     cfg.deadzone_mrad=0;
     cfg.anti_deadzone=0;
     cfg.smoothing_ms=0;
@@ -570,6 +583,20 @@ int main(void) {
     // Physical stick still takes full priority during cursor hold.
     assert(gs_math_apply(&m,&cursor,2000000,15000,2000,&x,&y));
     assert(x==15000 && y==2000 && m.mode==1);
+
+    // User's actual Astroneer settings, including old X ON/Y OFF mapping.
+    cfg=gs_default_settings();gs_math_reset(&m);
+    gyro.timestamp_ms=2100000;gyro.wx=0;gyro.wy=0.010f;gyro.wz=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    gyro.timestamp_ms+=10;gyro.wy=0.020f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,0,0,&x,&y));
+    assert(x<=-10040 && y==0);
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,10000,-5000,&x,&y));
+    assert(m.mode==1 && x==12000 && y==-6000);
+    puts("PASS Astroneer math: noise gate, X direction, compensation and physical gain");
 
     puts("Prepared v0.10 tests: 2-axis acceleration, independent controls, physical stick takeover, velocity impulses and old gyro regressions");
     return 0;

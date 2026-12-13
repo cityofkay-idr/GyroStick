@@ -493,8 +493,8 @@ public:
         list->addItem(new tsl::elm::CategoryHeader(
             "Калибровка: держать неподвижно"));
 
-        auto *invertx=new tsl::elm::ToggleListItem("Инверсия X",cfg.invert_x!=0);
-        invertx->setStateChangedListener([](bool v){cfg.invert_x=v;save_cfg();});
+        auto *invertx=new tsl::elm::ToggleListItem("Инверсия X",cfg.invert_x==0);
+        invertx->setStateChangedListener([](bool v){cfg.invert_x=v?0u:1u;save_cfg();});
         list->addItem(invertx);
         auto *inverty=new tsl::elm::ToggleListItem("Инверсия Y",cfg.invert_y!=0);
         inverty->setStateChangedListener([](bool v){cfg.invert_y=v;save_cfg();});
@@ -789,7 +789,7 @@ public:
 
         list->addItem(new tsl::elm::CategoryHeader("ZL+ZR+X: вкл/выкл"));
         list->addItem(new tsl::elm::CategoryHeader("Tesla: L + вниз + R3"));
-        auto *defaults=new tsl::elm::ListItem("Сброс настроек","A");
+        auto *defaults=new tsl::elm::ListItem("Сброс: Astroneer","A");
         defaults->setClickListener([](u64 keys){
             if(!(keys&HidNpadButton_A))return false;
             const uint32_t next=cfg.generation+1;

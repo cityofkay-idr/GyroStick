@@ -11,7 +11,8 @@ uint32_t gs_cursor_sensitivity(uint32_t base,uint32_t ratio) {
     uint64_t v=(uint64_t)base*ratio/100u;
     return v<1000u?1000u:v>2000000u?2000000u:(uint32_t)v;
 }
-GyroStickSettings gs_default_settings(void) {
+// Historical baseline for migration of fields absent from old profiles.
+static GyroStickSettings gs_legacy_defaults(void) {
     GyroStickSettings s={0};
     s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
     s.generation=1;s.active=0;s.source=0;
@@ -39,6 +40,22 @@ GyroStickSettings gs_default_settings(void) {
     s.invert_x=0;s.invert_y=1;
     s.target_stick=GS_STICK_RIGHT;
     s.mouse_gain_pct=100;s.mouse_button=0;s.mouse_toggle=0;
+    gs_seal_settings(&s);
+    return s;
+}
+GyroStickSettings gs_default_settings(void) {
+    GyroStickSettings s=gs_legacy_defaults();
+    // Astroneer: user-tested defaults, without changing the motion algorithm.
+    s.sense_x=600400;s.sense_y=600400;
+    s.gyro_speed_curve_pct=105;
+    s.deadzone_mrad=15;s.smoothing_ms=10;
+    s.anti_deadzone=9840;s.anti_deadzone_buffer=200;
+    s.stick_gate=800;s.stick_gain_pct=120;s.accel_boost=20;
+    // X displayed as OFF in the UI; preserve the user's actual old X ON/Y OFF.
+    s.invert_x=1;s.invert_y=0;
+    s.cursor_enabled=1;s.cursor_button=0;
+    s.cursor_gain_x_pct=110;s.cursor_gain_y_pct=70;
+    s.cursor_fast_pct=90;s.cursor_anti_deadzone=9800;
     gs_seal_settings(&s);
     return s;
 }
@@ -85,7 +102,7 @@ bool gs_upgrade_v4_settings(const void *old_data,uint32_t bytes,GyroStickSetting
        v4[2]!=sizeof(v4) ||
        v4[GS_LEGACY_V4_FIELDS-1]!=fnv1a((const unsigned char*)v4,sizeof(v4)-4))
         return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,v4,offsetof(GyroStickSettings,anti_deadzone_buffer));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
@@ -104,7 +121,7 @@ bool gs_upgrade_v5_settings(const void *old_data,uint32_t bytes,GyroStickSetting
        v5[2]!=sizeof(v5) ||
        v5[GS_LEGACY_V5_FIELDS-1]!=fnv1a((const unsigned char*)v5,sizeof(v5)-4))
         return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     // Last v5 data field is calibrate_nonce; its checksum is discarded.
     memcpy(&upgraded,v5,offsetof(GyroStickSettings,lateral_y_on));
     upgraded.version=GS_CONFIG_VERSION;
@@ -124,7 +141,7 @@ bool gs_upgrade_v6_settings(const void *old_data,uint32_t bytes,GyroStickSetting
        old[2]!=sizeof(old) ||
        old[GS_LEGACY_V6_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
         return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,cross_enabled));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
@@ -140,7 +157,7 @@ bool gs_upgrade_v7_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     if(old[0]!=GS_CONFIG_MAGIC || old[1]!=7 || old[2]!=sizeof(old) ||
        old[GS_LEGACY_V7_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
         return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,diagnostics_on));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
@@ -157,7 +174,7 @@ bool gs_upgrade_v8_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     if(old[0]!=GS_CONFIG_MAGIC || old[1]!=8 || old[2]!=sizeof(old) ||
        old[GS_LEGACY_V8_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
         return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,target_stick));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
@@ -173,7 +190,7 @@ bool gs_upgrade_v9_settings(const void *old_data,uint32_t bytes,GyroStickSetting
     if(old[0]!=GS_CONFIG_MAGIC || old[1]!=9 || old[2]!=sizeof(old) ||
        old[GS_LEGACY_V9_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4) ||
        old[GS_LEGACY_V9_FIELDS-2]>GS_STICK_LEFT) return false;
-    GyroStickSettings upgraded=gs_default_settings();
+    GyroStickSettings upgraded=gs_legacy_defaults();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,mouse_gain_pct));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
