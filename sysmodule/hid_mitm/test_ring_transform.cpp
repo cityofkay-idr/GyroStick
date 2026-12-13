@@ -50,17 +50,41 @@ int main() {
     assert(fake.storage[fake.header.tail].state.sampling_number==1);
     assert(std::memcmp(&real,&original,sizeof(real))==0); // native untouched
 
-    // Kill/timeout forces the same sample to be re-published without injection.
-    fake.header.count=0;
+    // Disable without clearing the published ring: a repeated native sample
+    // is not republished and cannot replay its buttons.
+    const Ring before_transition=fake;
     assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch)));
-    assert(fake.header.count==1);
-    assert(fake.storage[fake.header.tail].state.right_x==0);
+    assert(std::memcmp(&fake,&before_transition,sizeof(fake))==0);
     assert(std::memcmp(&real,&original,sizeof(real))==0);
 
+    // New native sample restores the physical stick and releases every button.
+    real.header.tail=1; real.header.count=2;
+    real.storage[1].guard=4;
+    real.storage[1].state={2,0,100,200,12,34,1,0};
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch)));
+    assert(fake.header.count==2);
+    assert(fake.storage[fake.header.tail].state.sampling_number==2);
+    assert(fake.storage[fake.header.tail].state.buttons==0);
+    assert(fake.storage[fake.header.tail].state.right_x==12);
+    assert(fake.storage[(fake.header.tail+3)%4].state.buttons==0x55AA55AA);
+
+    // Re-enable on a new sample, with Plus and Minus bit positions set.
+    real.header.tail=2; real.header.count=3;
+    real.storage[2].guard=6;
+    real.storage[2].state={3,(1ULL<<10)|(1ULL<<11),-100,500,100,200,1,0};
+    const Ring native_before=real;
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),
+            nullptr,nullptr,&result,patch,&offset));
+    assert(fake.header.count==3);
+    Pad expected=real.storage[2].state;
+    expected.right_x+=offset;
+    assert(std::memcmp(&fake.storage[fake.header.tail].state,&expected,sizeof(Pad))==0);
+    assert(std::memcmp(&real,&native_before,sizeof(real))==0);
+
     // Invalid/in-progress native writer guard never becomes an injected sample.
-    real.storage[0].guard=3;
-    fake.header.count=0;
+    real.storage[2].guard=7;
+    const Ring before_invalid=fake;
     assert(!gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch)));
-    assert(fake.header.count==0);
-    std::puts("PASS ring: copied-only right stick, original buttons/left stick, restore, guard");
+    assert(std::memcmp(&fake,&before_invalid,sizeof(fake))==0);
+    std::puts("PASS ring: original button sequence, no transition replay, right stick only, guard");
 }

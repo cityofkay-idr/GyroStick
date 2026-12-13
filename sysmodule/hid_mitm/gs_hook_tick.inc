@@ -6,18 +6,47 @@ void HidSharedMemoryEntry::Tick() {
         gs_owner_pid=pid_;
         gs_math_reset(&gs_math);
         gs_source_used=0;
+        gs_hotkey_offset=GS_NO_PAD_RING;
+        gs_combo_was_down=false;
     }
     gs_load_settings(now);
 
-    // Hotkey is read from unmodified physical HID shared memory.
-    // The same ZL+ZR+X chord toggles fine-aiming on/off.
-    const u64 physical_buttons=gs_real_buttons(real);
-    const bool combo=(physical_buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
-    if(combo && !gs_combo_was_down) {
-        gs_active=!gs_active;
-        gs_math_restart_motion(&gs_math);
+    // Select one connected native pad. Use exactly this same ring for the
+    // physical stick, hotkey, held-button mode and output injection.
+    const auto &hand=real->npad.entries[8].internal_state;
+    const auto &player=real->npad.entries[0].internal_state;
+    HidNpadCommonState native_pad{};
+    gs_target_offset=GS_NO_PAD_RING;
+    constexpr size_t base=offsetof(HidSharedMemory,npad)+offsetof(HidNpadSharedMemoryEntry,internal_state);
+    constexpr size_t stride=sizeof(HidNpadSharedMemoryEntry);
+    const auto select_pad=[&](const HidNpadCommonLifo &ring,size_t offset) {
+        HidNpadCommonState sample{};
+        if(!read_latest(ring,sample) || !(sample.attributes&HidNpadAttribute_IsConnected))
+            return false;
+        native_pad=sample;
+        gs_target_offset=offset;
+        return true;
+    };
+    const bool have_pad=
+        ((hand.style_set&HidNpadStyleTag_NpadHandheld) &&
+          select_pad(hand.handheld_lifo,base+8*stride+offsetof(HidNpadInternalState,handheld_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadJoyDual) &&
+          select_pad(player.joy_dual_lifo,base+offsetof(HidNpadInternalState,joy_dual_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadFullKey) &&
+          select_pad(player.full_key_lifo,base+offsetof(HidNpadInternalState,full_key_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadJoyRight) &&
+          select_pad(player.joy_right_lifo,base+offsetof(HidNpadInternalState,joy_right_lifo)));
+    if(have_pad) {
+        const bool combo=(native_pad.buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
+        // Seed the latch on controller change. Never combine separate pads
+        // or treat a failed snapshot as a button release.
+        if(gs_hotkey_offset==gs_target_offset && combo && !gs_combo_was_down) {
+            gs_active=!gs_active;
+            gs_math_restart_motion(&gs_math);
+        }
+        gs_hotkey_offset=gs_target_offset;
+        gs_combo_was_down=combo;
     }
-    gs_combo_was_down=combo;
 
     bool have_gyro=false;
     // Detect real Joy-Con/handheld right-side SixAxis ring.
@@ -26,8 +55,6 @@ void HidSharedMemoryEntry::Tick() {
     const HidNpadInternalState *npad=nullptr;
     const HidNpadSixAxisSensorLifo *motion_ring=nullptr;
     HidSixAxisSensorHandle handle{};
-    const auto &hand=real->npad.entries[8].internal_state;
-    const auto &player=real->npad.entries[0].internal_state;
     if(hand.style_set&HidNpadStyleTag_NpadHandheld) {
         npad=&hand;
         motion_ring=&hand.handheld_six_axis_sensor_lifo;
@@ -128,22 +155,9 @@ void HidSharedMemoryEntry::Tick() {
         PauseSensor();
     }
 
-    // Find the real physical right-stick baseline, never use synthetic values.
-    HidNpadCommonState native_pad{};
-    bool have_pad=false;
-    if(hand.style_set&HidNpadStyleTag_NpadHandheld)
-        have_pad=read_latest(hand.handheld_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadJoyDual)
-        have_pad=read_latest(player.joy_dual_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadFullKey)
-        have_pad=read_latest(player.full_key_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadJoyRight)
-        have_pad=read_latest(player.joy_right_lifo,native_pad);
-
     int native_x=have_pad?native_pad.analog_stick_r.x:0;
     int native_y=have_pad?native_pad.analog_stick_r.y:0;
     int adjusted_x=native_x,adjusted_y=native_y;
-    const bool was_patched=gs_patch_enabled;
     bool fresh=false;
     bool cursor_held=false;
     if(gs_active && have_pad) {
@@ -182,9 +196,9 @@ void HidSharedMemoryEntry::Tick() {
     // Keep last sensor identity across brief gaps. Resetting to zero
     // on each stale frame discarded gyro calibration at the next sample.
     // The separate 'fresh' bit tells Tesla whether output is currently live.
-    // Rebuild ring on enable/disable; publish original right-stick value after
-    // sensor loss, idle/deadzone, toggling off (no test countdown).
-    mirror_view(real,false,gs_patch_enabled,gs_patch_enabled!=was_patched);
+    // Preserve the published sampling sequence across mode changes. The next
+    // native sample carries the new stick value without replaying old buttons.
+    mirror_view(real,false,gs_patch_enabled);
     gs_last_status_counter++;
     gs_write_status(now);
 }

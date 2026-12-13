@@ -87,56 +87,30 @@ replace("source/bridge.cpp",
 '''bool sensor_poisoned=false; // serialized by the manager together with sensor I/O
 #include "gs_hook_globals.inc"
 bool gs_target_ring(size_t offset) {
-    constexpr size_t base=offsetof(HidSharedMemory,npad);
-    constexpr size_t stride=sizeof(HidNpadSharedMemoryEntry);
-    constexpr size_t npad=offsetof(HidNpadSharedMemoryEntry,internal_state);
-    return offset==base+8*stride+npad+offsetof(HidNpadInternalState,handheld_lifo) ||
-           offset==base+0*stride+npad+offsetof(HidNpadInternalState,joy_dual_lifo) ||
-           offset==base+0*stride+npad+offsetof(HidNpadInternalState,full_key_lifo);
+    return gs_target_offset!=GS_NO_PAD_RING && offset==gs_target_offset;
 }
 ''')
 
 replace("source/bridge.cpp",
 '''void mirror_view(const HidSharedMemory *real,bool keep_motion=false) {''',
 '''void mirror_view(const HidSharedMemory *real,bool keep_motion=false,
-                 bool inject=false,bool transition=false) {''')
+                 bool inject=false) {''')
 
 replace("source/bridge.cpp",
 '''            if (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity)
                 gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch));''',
 '''            const bool target=gs_target_ring(r.offset);
-            if(target && transition) {
-                // Force safe re-publication on BOTH enable and disable, even if
-                // the real LIFO's last sample number has not advanced.
-                auto *reset=const_cast<HidCommonLifoHeader *>(&to);
-                __atomic_store_n(&reset->count,0,__ATOMIC_RELEASE);
-            }
+            // Never reset a published input ring for a stick-mode transition.
+            // Preserve button history; the next native sample carries the new output.
             if (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity)
                 gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
                     nullptr,nullptr,nullptr,
                     (inject && target) ? gs_patch_state : nullptr,nullptr);''')
 
-# Read physical buttons from ORIGINAL HID view, not our patched private copy.
+# Original read_latest is retained; the tick selects one connected controller.
 replace("source/bridge.cpp",
-'''bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {''',
-'''u64 gs_real_buttons(const HidSharedMemory *real) {
-    u64 buttons=0;
-    for(size_t slot=0;slot<9;slot++) {
-        const auto &pad=real->npad.entries[slot].internal_state;
-        const HidNpadCommonLifo *rings[]={
-            &pad.handheld_lifo,&pad.joy_dual_lifo,&pad.full_key_lifo,
-            &pad.joy_left_lifo,&pad.joy_right_lifo
-        };
-        for(const auto *ring:rings) {
-            HidNpadCommonState sample{};
-            if(read_latest(*ring,sample) &&
-                (sample.attributes&HidNpadAttribute_IsConnected))
-                buttons|=sample.buttons;
-        }
-    }
-    return buttons;
-}
-[[maybe_unused]] bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {''')
+        "bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {",
+        "[[maybe_unused]] bool active_handheld(const HidSharedMemory *real,u64 now,u64 &last_connected_read) {")
 
 # Explicitly disable old Console Gyro Bridge motion fallback for this experiment.
 # Only original game HID requests will run, forwarded normally.
