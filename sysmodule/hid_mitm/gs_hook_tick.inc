@@ -155,14 +155,15 @@ void HidSharedMemoryEntry::Tick() {
         PauseSensor();
     }
 
-    int native_x=have_pad?native_pad.analog_stick_r.x:0;
-    int native_y=have_pad?native_pad.analog_stick_r.y:0;
+    const auto &native_stick=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
+    int native_x=have_pad?native_stick.x:0;
+    int native_y=have_pad?native_stick.y:0;
     int adjusted_x=native_x,adjusted_y=native_y;
     bool fresh=false;
     bool cursor_held=false;
     if(gs_active && have_pad) {
         // Optional held-button mode keeps the physical button visible
-        // to the game; it only changes the virtual gyro right-stick curve.
+        // to the game; it only changes the virtual gyro stick curve.
         // No alternate mode is active unless explicitly enabled.
         GyroStickSettings effective=gs_cfg;
         const u64 cursor_buttons[6]={

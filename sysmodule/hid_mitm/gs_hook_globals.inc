@@ -35,7 +35,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
@@ -53,6 +54,11 @@ void gs_load_settings(u64 now_ms) {
         const u32 calib_state=gs_math.calibration_state;
         const bool yaw_valid=gs_math.yaw_reference_valid;
         const float yaw_sign=gs_math.yaw_reference_sign;
+        if(input.target_stick!=gs_cfg.target_stick) {
+            gs_trace_count=gs_trace_next=gs_trace_mode=gs_trace_peak_radius=0;
+            gs_trace_armed=false;
+            gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
+        }
         gs_loaded_generation=input.generation;
         gs_cfg=input;
         // Never auto-enable a new boot from saved settings.
@@ -140,12 +146,8 @@ void gs_write_status(u64 now_ms) {
     FILE *f=fopen(GS_STATUS_PATH,"wb");
     if(f){fwrite(&s,1,sizeof(s),f);fclose(f);}
 }
-static s32 gs_clamp(s64 x) {
-    return static_cast<s32>(x>32767?32767:x<(-32767)?(-32767):x);
-}
 void gs_patch_state(void *state,void *) {
     auto *pad=static_cast<HidNpadCommonState *>(state);
     if(!(pad->attributes&HidNpadAttribute_IsConnected)) return;
-    pad->analog_stick_r.x=gs_clamp(static_cast<s64>(pad->analog_stick_r.x)+gs_delta_x);
-    pad->analog_stick_r.y=gs_clamp(static_cast<s64>(pad->analog_stick_r.y)+gs_delta_y);
+    gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }

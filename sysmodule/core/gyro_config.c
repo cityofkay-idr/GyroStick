@@ -37,6 +37,7 @@ GyroStickSettings gs_default_settings(void) {
     s.stick_gate=800;
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
+    s.target_stick=GS_STICK_RIGHT;
     gs_seal_settings(&s);
     return s;
 }
@@ -68,7 +69,7 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->stick_gate>=300 && s->stick_gate<=10300 &&
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
-       s->invert_x<=1 && s->invert_y<=1 &&
+       s->invert_x<=1 && s->invert_y<=1 && s->target_stick<=GS_STICK_LEFT &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
 // Preserve v4/v5 saved user settings during the v6 format upgrade.
@@ -139,6 +140,23 @@ bool gs_upgrade_v7_settings(const void *old_data,uint32_t bytes,GyroStickSetting
         return false;
     GyroStickSettings upgraded=gs_default_settings();
     memcpy(&upgraded,old,offsetof(GyroStickSettings,diagnostics_on));
+    upgraded.version=GS_CONFIG_VERSION;
+    upgraded.bytes=sizeof(upgraded);
+    gs_seal_settings(&upgraded);
+    if(!gs_validate_settings(&upgraded))return false;
+    *output=upgraded;
+    return true;
+}
+// v8's final data word is diagnostics_on. Preserve every saved parameter.
+bool gs_upgrade_v8_settings(const void *old_data,uint32_t bytes,GyroStickSettings *output) {
+    if(!old_data||!output||bytes!=GS_LEGACY_V8_FIELDS*sizeof(uint32_t))return false;
+    uint32_t old[GS_LEGACY_V8_FIELDS];
+    memcpy(old,old_data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC || old[1]!=8 || old[2]!=sizeof(old) ||
+       old[GS_LEGACY_V8_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))
+        return false;
+    GyroStickSettings upgraded=gs_default_settings();
+    memcpy(&upgraded,old,offsetof(GyroStickSettings,target_stick));
     upgraded.version=GS_CONFIG_VERSION;
     upgraded.bytes=sizeof(upgraded);
     gs_seal_settings(&upgraded);

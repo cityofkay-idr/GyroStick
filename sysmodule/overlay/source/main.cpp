@@ -25,7 +25,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v4_settings(&temp,static_cast<uint32_t>(bytes),&upgraded)){
@@ -147,7 +148,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v4_settings(&value,static_cast<uint32_t>(bytes),&migrated)))
@@ -389,6 +391,25 @@ public:
         if(have_status) cfg.active=status.active; // reflect hotkey toggle before editing sliders
         auto *frame=new tsl::elm::OverlayFrame("GyroStick", "Точная наводка v0.10 (черновик)");
         auto *list=new tsl::elm::List();
+        auto *enabled=new tsl::elm::ToggleListItem("GyroStick",have_status?
+            status.active!=0:cfg.active!=0);
+        enabled->setStateChangedListener([](bool v){
+            cfg.active=v?1:0;
+            save_cfg();
+        });
+        list->addItem(enabled);
+        auto *target=new tsl::elm::ListItem("Управляемый стик",
+            cfg.target_stick==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)");
+        target->setClickListener([target](u64 keys){
+            if(!(keys&HidNpadButton_A))return false;
+            const GyroStickSettings previous=cfg;
+            if(read_status()) cfg.active=status.active;
+            cfg.target_stick=cfg.target_stick==GS_STICK_LEFT?GS_STICK_RIGHT:GS_STICK_LEFT;
+            if(!save_cfg()){cfg=previous;return true;}
+            target->setValue(cfg.target_stick==GS_STICK_LEFT?"Левый (LS)":"Правый (RS)");
+            return true;
+        });
+        list->addItem(target);
         list->addItem(new tsl::elm::CategoryHeader("Стик ИЛИ датчики"));
         state=new tsl::elm::ListItem("Работа",have_status?(status.active?"ВКЛ":"ВЫКЛ"):"Нет данных");
         list->addItem(state);
@@ -408,13 +429,7 @@ public:
         stick_radius=new tsl::elm::ListItem("Радиус стика",
             have_status?std::to_string(status.virtual_radius):"Нет данных");
         list->addItem(stick_radius);
-        auto *enabled=new tsl::elm::ToggleListItem("Датчики: вкл/выкл",have_status?
-            status.active!=0:cfg.active!=0);
-        enabled->setStateChangedListener([this](bool v){
-            cfg.active=v?1:0;
-            save_cfg();
-        });
-        list->addItem(enabled);
+
 
         auto *source=new tsl::elm::ListItem("Источник",source_string(cfg.source));
         source->setClickListener([source](u64 keys){

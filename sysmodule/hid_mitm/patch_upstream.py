@@ -71,6 +71,7 @@ replace("source/bridge.cpp", '#include "ring.hpp"',
 #include <cstdio>
 #include <math.h>
 #include <sys/stat.h>
+#include "gs_stick_target.hpp"
 extern "C" {
 #include "gyrostick_config.h"
 #include "gyrostick_motion_math.h"
@@ -158,6 +159,7 @@ for filename,relative in {
     "gyrostick_motion_math.h": "core/motion_math.h",
     "gyrostick_motion_math.c": "core/motion_math.c",
     "gs_hook_globals.inc": "hid_mitm/gs_hook_globals.inc",
+    "gs_stick_target.hpp": "hid_mitm/gs_stick_target.hpp",
     "gs_hook_tick.inc": "hid_mitm/gs_hook_tick.inc",
 }.items():
     (source/filename).write_bytes((project/relative).read_bytes())

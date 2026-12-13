@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==8);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==100 && GS_CONFIG_VERSION==9);
   assert(s.sense_x>100000 && s.lateral_on==0 && s.lateral_gain>0);
   assert(s.deadzone_mrad==3 && s.anti_deadzone==4800 && s.smoothing_ms==12);
   assert(s.anti_deadzone_buffer==250 && s.orientation_mode==0 &&
@@ -83,6 +83,27 @@ int main(void) {
   assert(recovered7.diagnostics_on==0 && recovered7.generation==23);
   legacy7[9]^=1;
   assert(!gs_upgrade_v7_settings(legacy7,sizeof(legacy7),&recovered7));
+
+  // v8 settings/profile migration retains all old controls and defaults to RS.
+  GyroStickSettings save8=gs_default_settings();
+  assert(save8.target_stick==GS_STICK_RIGHT);
+  save8.sense_x=1234567;save8.invert_x=1;save8.diagnostics_on=1;
+  save8.cursor_gain_x_pct=375;save8.generation=57;
+  uint32_t legacy8[GS_LEGACY_V8_FIELDS]={0};
+  memcpy(legacy8,&save8,sizeof(legacy8)-4);
+  legacy8[1]=8;legacy8[2]=sizeof(legacy8);
+  legacy8[GS_LEGACY_V8_FIELDS-1]=fnv1a_test((const unsigned char*)legacy8,sizeof(legacy8)-4);
+  GyroStickSettings recovered8={0};
+  assert(gs_upgrade_v8_settings(legacy8,sizeof(legacy8),&recovered8));
+  assert(recovered8.target_stick==GS_STICK_RIGHT && gs_validate_settings(&recovered8));
+  gs_seal_settings(&save8);
+  assert(memcmp(&save8,&recovered8,sizeof(save8))==0);
+  recovered8.target_stick=GS_STICK_LEFT;gs_seal_settings(&recovered8);
+  assert(gs_validate_settings(&recovered8));
+  recovered8.target_stick=2;gs_seal_settings(&recovered8);
+  assert(!gs_validate_settings(&recovered8));
+  legacy8[9]^=1;
+  assert(!gs_upgrade_v8_settings(legacy8,sizeof(legacy8),&recovered8));
 
   // Ring structure status metadata must reject corrupted indices.
   GyroStickStatus ring={0};
