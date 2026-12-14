@@ -59,7 +59,7 @@ public:
         // A gyro+accelerometer cannot distinguish constant yaw from bias.
         // Conservative magnitude guard and no calibration while using ZL/ST.
         if(!std::isfinite(rate)||!std::isfinite(acc)||
-           acc<0.90f||acc>1.10f||rate>(already_calibrated?0.35f:2.0f)||
+           acc<0.90f||acc>1.10f||rate>((already_calibrated&&!manual)?0.35f:2.0f)||
            !std::isfinite(dt)||dt<=0||dt>0.05f){
             reset();return false;
         }
