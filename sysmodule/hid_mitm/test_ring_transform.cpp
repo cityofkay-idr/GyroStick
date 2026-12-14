@@ -60,25 +60,25 @@ static void test_mouse() {
     m.step(405,1000,-1000,400,false,true,true);
     assert(m.x==1279 && m.y==0 && m.dx==20 && m.dy==-20);
 
-    MouseRing ring{};
-    Mouse out{};out.x=640;out.y=360;out.buttons=2;out.attributes=2;
-    gs_mouse_append(ring,out);
-    assert(ring.header.count==1 && ring.header.buffer_count==17);
-    auto state=ring.storage[ring.header.tail].state;
-    assert(state.sampling_number==1 && state.buttons==2);
-    out.buttons=0;out.delta_x=0;out.delta_y=0;
-    gs_mouse_append(ring,out);
-    state=ring.storage[ring.header.tail].state;
-    assert(state.sampling_number==2 && state.buttons==0);
-    out.sampling_number=800;out.buttons=1;out.delta_x=9;
-    gs_mouse_append(ring,out);
-    state=ring.storage[ring.header.tail].state;
-    assert(state.sampling_number==3 && state.buttons==1 && state.delta_x==9);
-    for(int i=0;i<40;i++)gs_mouse_append(ring,out);
-    assert(ring.header.count==16);
-    assert(ring.storage[ring.header.tail].state.sampling_number==43);
-    assert(ring.storage[ring.header.tail].sampling_number==86);
-    std::puts("PASS mouse: fractional motion, hold/toggle, release, bounds, monotonic HID");
+    MouseRing ring{},copy{};
+    ring.header.buffer_count=17;ring.header.count=1;ring.header.tail=0;
+    ring.storage[0].sampling_number=2;
+    ring.storage[0].state={1,645,358,5,-2,0,0,2,2};
+    alignas(8) unsigned char scratch[sizeof(MouseRing)]{};
+    gyro::RingLayout layout={0,sizeof(MouseRing),17,sizeof(MouseEntry),offsetof(MouseEntry,state),offsetof(Mouse,sampling_number)};
+    assert(gyro::mirror_ring(&copy,&ring,layout,scratch,sizeof(scratch)));
+    assert(std::memcmp(&copy.storage[copy.header.tail].state,&ring.storage[0].state,sizeof(Mouse))==0);
+    const MouseRing before=copy;
+    assert(gyro::mirror_ring(&copy,&ring,layout,scratch,sizeof(scratch)));
+    assert(std::memcmp(&copy,&before,sizeof(copy))==0);
+    ring.header.tail=1;ring.header.count=2;
+    ring.storage[1].sampling_number=4;
+    ring.storage[1].state={2,645,358,0,0,0,0,0,2};
+    assert(gyro::mirror_ring(&copy,&ring,layout,scratch,sizeof(scratch)));
+    assert(copy.storage[copy.header.tail].state.buttons==0);
+    assert(copy.storage[copy.header.tail].state.delta_x==0);
+    std::puts("PASS mouse: fractional motion, hold/toggle, release, native HID pass-through");
+
 }
 
 static void test_auto_calibration() {
@@ -95,8 +95,31 @@ static void test_auto_calibration() {
     a.cancel();assert(!a.pending&&a.due(300740));
     std::puts("PASS auto calibration: stillness, motion rejection, five minutes, preserved bias");
 }
+struct MockMouseApi {
+    uint32_t open_result=0,set_result=0,unset_result=0;
+    unsigned opens=0,sets=0,unsets=0,closes=0,neutrals=0;
+    bool right=false;
+    uint32_t open(){++opens;return open_result;}
+    uint32_t set(const GsMouseMotion &m){++sets;if(!set_result)right=m.right;return set_result;}
+    void neutral(){++neutrals;right=false;}
+    uint32_t unset(){++unsets;return unset_result;}
+    void close(){++closes;}
+};
+static void test_mouse_transport() {
+    MockMouseApi api;GsMouseTransport tr;GsMouseMotion m;m.right=true;
+    api.open_result=17;assert(!tr.send(api,100,m));assert(tr.result==17&&!tr.opened);
+    assert(!tr.send(api,500,m)&&api.opens==1);
+    api.open_result=0;assert(tr.send(api,1100,m));assert(tr.published&&api.right);
+    api.set_result=37;assert(!tr.send(api,1110,m));
+    assert(tr.result==37&&!tr.opened&&!api.right&&api.closes==1&&api.unsets==1);
+    api.set_result=0;assert(tr.send(api,2110,m));
+    api.unset_result=42;assert(!tr.release(api));
+    assert(tr.opened&&tr.published&&tr.result==42&&!api.right);
+    api.unset_result=0;assert(tr.release(api));assert(!tr.opened&&!tr.published&&api.closes==2);
+    std::puts("PASS Mouse AutoPilot transport: initialization failure, retry, set failure, release and unset retry");
+}
 int main() {
-    test_mouse();test_auto_calibration();
+    test_mouse();test_auto_calibration();test_mouse_transport();
     Ring real{};
     real.header.buffer_count=4;
     real.header.tail=0;

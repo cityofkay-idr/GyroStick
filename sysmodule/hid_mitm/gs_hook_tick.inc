@@ -11,7 +11,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_release_mouse();
         gs_mouse_motion=GsMouseMotion{};
         gs_mouse_virtual=gs_mouse_native_connected=false;
-        gs_mouse_retry_ms=0;gs_mouse_activation_result=0;
+        gs_mouse_transport.retry_ms=0;gs_mouse_activation_result=0;
         gs_mouse_mask=0;gs_mouse_source=0;gs_mouse_pad=GS_NO_PAD_RING;
         gs_auto=GsAutoCalibration{};gs_prev_active=false;gs_cal_request=false;
         gs_cal_source=0;gs_cal_pad=GS_NO_PAD_RING;gs_mouse_activate_ms=0;gs_mouse_activated=false;

@@ -33,41 +33,37 @@ u32 gs_cal_source=0;
 size_t gs_cal_pad=GS_NO_PAD_RING;
 u64 gs_mouse_activate_ms=0;
 bool gs_mouse_activated=false;
-bool gs_mouse_dbg_open=false,gs_mouse_published=false;
-u64 gs_mouse_retry_ms=0;
+GsMouseTransport gs_mouse_transport{};
 Result gs_mouse_result=0,gs_mouse_activation_result=0;
-
-// Only the worker publishes; release when leaving mouse mode or retiring the game.
+struct GsHiddbgApi {
+    Result open(){return hiddbgInitialize();}
+    void close(){hiddbgExit();}
+    Result unset(){return hiddbgUnsetMouseAutoPilotState();}
+    Result set(const GsMouseMotion &m) {
+        HiddbgMouseAutoPilotState state{};
+        state.x=m.x;state.y=m.y;state.delta_x=m.dx;state.delta_y=m.dy;
+        state.buttons=m.right?HidMouseButton_Right:0;
+        state.attributes=HidMouseAttribute_IsConnected;
+        return hiddbgSetMouseAutoPilotState(&state);
+    }
+    void neutral() {
+        GsMouseMotion m=gs_mouse_motion;m.reset();
+        set(m);
+    }
+};
+GsHiddbgApi gs_hiddbg{};
 void gs_release_mouse() {
     gs_mouse_mask=0;gs_mouse_virtual=false;gs_mouse_motion.reset();
-    if(gs_mouse_dbg_open && gs_mouse_published) {
-        HiddbgMouseAutoPilotState released{};
-        released.x=gs_mouse_motion.x;released.y=gs_mouse_motion.y;
-        released.attributes=HidMouseAttribute_IsConnected;
-        hiddbgSetMouseAutoPilotState(&released);
-        gs_mouse_result=hiddbgUnsetMouseAutoPilotState();
-        if(R_FAILED(gs_mouse_result))return; // retry on next worker tick
-        gs_mouse_published=false;
+    if(gs_mouse_transport.opened) {
+        gs_mouse_transport.release(gs_hiddbg);
+        gs_mouse_result=gs_mouse_transport.result;
     }
-    if(gs_mouse_dbg_open){hiddbgExit();gs_mouse_dbg_open=false;}
 }
 bool gs_publish_mouse(u64 now) {
-    if(gs_mouse_retry_ms && now-gs_mouse_retry_ms<1000)return false;
-    if(!gs_mouse_dbg_open) {
-        gs_mouse_result=hiddbgInitialize();
-        if(R_FAILED(gs_mouse_result)){gs_mouse_retry_ms=now;return false;}
-        gs_mouse_dbg_open=true;
-    }
-    HiddbgMouseAutoPilotState state{};
-    state.x=gs_mouse_motion.x;state.y=gs_mouse_motion.y;
-    state.delta_x=gs_mouse_motion.dx;state.delta_y=gs_mouse_motion.dy;
-    state.buttons=gs_mouse_motion.right?HidMouseButton_Right:0;
-    state.attributes=HidMouseAttribute_IsConnected;
-    gs_mouse_result=hiddbgSetMouseAutoPilotState(&state);
-    if(R_FAILED(gs_mouse_result)){
-        gs_release_mouse();gs_mouse_retry_ms=now;return false;
-    }
-    gs_mouse_retry_ms=0;gs_mouse_published=true;return true;
+    const bool ok=gs_mouse_transport.send(gs_hiddbg,now,gs_mouse_motion);
+    gs_mouse_result=gs_mouse_transport.result;
+    if(!ok)gs_mouse_motion.reset();
+    return ok;
 }
 
 void gs_load_settings(u64 now_ms) {

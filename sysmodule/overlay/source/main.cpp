@@ -218,7 +218,7 @@ public:
         line(142,"Гиро: "+std::to_string(status.gyro_mrad)+" мрад/с");
         if(mouse) {
             line(180,std::string("Виртуальная мышь: ")+(status.live_mouse_virtual?"ON":"OFF"));
-            line(208,std::string("USB-мышь: ")+(status.live_mouse_native?"ON":"OFF"));
+            line(208,std::string("Системный HID: ")+(status.live_mouse_native?"ON":"OFF"));
             line(236,"X "+std::to_string(status.live_mouse_x)+"  Y "+std::to_string(status.live_mouse_y));
             line(264,"dX "+std::to_string(status.live_mouse_dx)+"  dY "+std::to_string(status.live_mouse_dy));
             line(292,std::string("ПКМ (HID): ")+(status.live_mouse_right?"ON":"OFF"));

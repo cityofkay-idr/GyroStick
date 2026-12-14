@@ -60,6 +60,15 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
           grep -q 'GS_CONFIG_VERSION 11U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_STATUS_VERSION 12U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'hid:dbg' sysmodule/hid_mitm/out/package/source/bridge.json
+          grep -q 'hiddbgSetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
+          grep -q 'hiddbgUnsetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
+          ! grep -q 'gs_mouse_append' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
+          grep -q 'Настройки GyroStick' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'Настройки Physical Stick' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'Перемещение консоли' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'gsTeslaRequested' sysmodule/hid_mitm/out/package/source/libtesla/include/tesla.hpp
           grep -Fq 'First combine gyroscope and gesture movement' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'gs_upgrade_v4_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
           grep -q 'gs_math_request_calibration' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c

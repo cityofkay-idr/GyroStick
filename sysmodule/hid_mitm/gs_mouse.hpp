@@ -35,19 +35,36 @@ struct GsMouseMotion {
         last_ms=now;
     }
 };
-// Only publish in the private game view, with monotonically increasing
-// mouse samples and the upstream's atomic slot publication convention.
-template<class Lifo,class State> void gs_mouse_append(Lifo &lifo,State state) {
-    constexpr uint64_t capacity=sizeof(lifo.storage)/sizeof(lifo.storage[0]);
-    auto &h=lifo.header;
-    const uint64_t tail=h.tail<capacity?h.tail:0;
-    const uint64_t previous=h.count?lifo.storage[tail].state.sampling_number:0;
-    state.sampling_number=previous+1;
-    const uint64_t next=(tail+1)%capacity;
-    auto &slot=lifo.storage[next];
-    gyro::publish_state(slot.sampling_number,&slot.state,&state,sizeof(state),
-        offsetof(State,sampling_number),state.sampling_number,state.sampling_number<<1);
-    __atomic_store_n(&h.buffer_count,capacity,__ATOMIC_RELEASE);
-    __atomic_store_n(&h.tail,next,__ATOMIC_RELEASE);
-    if(h.count<capacity-1)__atomic_store_n(&h.count,h.count+1,__ATOMIC_RELEASE);
-}
+// Transport lifetime is independent of motion. Test the exact same state
+// machine with a mock IPC backend on the host and hiddbg on Switch.
+struct GsMouseTransport {
+    bool opened=false,published=false;
+    uint64_t retry_ms=0;
+    uint32_t result=0;
+    template<class Api> bool release(Api &api) {
+        if(opened && published) {
+            // A failed unset must not discard ownership or the service handle.
+            api.neutral();
+            result=api.unset();
+            if(result)return false;
+            published=false;
+        }
+        if(opened){api.close();opened=false;}
+        retry_ms=0;return true;
+    }
+    template<class Api> bool send(Api &api,uint64_t now,const GsMouseMotion &m) {
+        if(retry_ms && now>=retry_ms && now-retry_ms<1000)return false;
+        if(!opened) {
+            result=api.open();
+            if(result){retry_ms=now;return false;}
+            opened=true;
+        }
+        result=api.set(m);
+        if(result){
+            const uint32_t failed=result;
+            release(api);
+            result=failed;retry_ms=now;return false;
+        }
+        published=true;retry_ms=0;return true;
+    }
+};
