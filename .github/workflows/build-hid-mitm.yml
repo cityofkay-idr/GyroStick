@@ -1,4 +1,4 @@
-name: Build GyroStick v0.12 precision experimental
+name: Build GyroStick v0.13 precision experimental
 
 on:
   push:
@@ -65,8 +65,8 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_CONFIG_VERSION 13U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
-          grep -q 'GS_STATUS_VERSION 14U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_CONFIG_VERSION 14U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_STATUS_VERSION 15U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -q 'hid:dbg' sysmodule/hid_mitm/out/package/source/bridge.json
           grep -q 'hiddbgSetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'hiddbgUnsetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
@@ -94,7 +94,7 @@ jobs:
           ! grep -q 'Порог игры: точно' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'hud_clock' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'drawBackground' sysmodule/hid_mitm/out/package/source/libtesla/include/tesla.hpp
-          grep -q 'number(list,"Компенсация GS",cfg.anti_deadzone,0,32000,50)' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'number(list,"Мёртвая зона игры GS",cfg.anti_deadzone,0,32000,50)' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'class ExactSlider' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'class StepField' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'gs_validate_test' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
@@ -111,7 +111,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.12-EXPERIMENTAL
+          name: GYROSTICK-v0.13-EXPERIMENTAL
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7

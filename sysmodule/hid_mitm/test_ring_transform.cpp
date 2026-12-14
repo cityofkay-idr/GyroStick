@@ -86,6 +86,19 @@ static void test_mouse() {
     assert(gyro::mirror_ring(&copy,&ring,layout,scratch,sizeof(scratch)));
     assert(copy.storage[copy.header.tail].state.buttons==0);
     assert(copy.storage[copy.header.tail].state.delta_x==0);
+    GsMouseMotion clutch;
+    clutch.step(100,0,0,100,false,false,true,false);
+    clutch.step(105,1000,-1000,100,true,false,true,true,true);
+    const auto cx=clutch.x,cy=clutch.y;
+    assert(clutch.clutched&&clutch.left&&clutch.right&&clutch.dx==0&&clutch.dy==0);
+    clutch.step(110,2000,-2000,100,false,false,true,false,true);
+    assert(clutch.x==cx&&clutch.y==cy&&!clutch.left&&!clutch.right&&clutch.fx==0&&clutch.fy==0);
+    clutch.step(115,2000,-2000,100,false,false,true,false,false);
+    assert(!clutch.clutched&&clutch.x==cx&&clutch.y==cy&&clutch.dx==0);
+    clutch.step(120,1000,0,100,false,false,true,false,false);
+    assert(clutch.dx>0&&clutch.dy==0&&clutch.x>cx);
+    clutch.reset();assert(!clutch.clutched);
+    std::puts("PASS mouse clutch: hold, click independence, no position jump, resume and reset");
     std::puts("PASS mouse: fractional motion, hold/toggle, release, native HID pass-through");
 
 }

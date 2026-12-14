@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==13);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==14);
   assert(s.sense_x==600400 && s.sense_y==600400 && s.gyro_speed_curve_pct==105);
   assert(s.lateral_on==0 && s.lateral_gain==70000 && s.lateral_deadzone_mg==90);
   assert(s.deadzone_mrad==15 && s.anti_deadzone==9840 && s.smoothing_ms==10);
@@ -176,6 +176,18 @@ int main(void) {
   GyroStickSettings effective;gs_effective_settings(&v13,true,&effective);
   assert(gs_validate_settings(&effective)&&effective.st_anti_deadzone==12345&&effective.gs_micro_pct==17);
   gs_effective_settings(&v13,false,&effective);assert(effective.st_anti_deadzone==v13.anti_deadzone);
+  // Exact v13 prefix; the old curve cannot be converted exactly.
+  GyroStickSettings old13=gs_default_settings();old13.gs_micro_pct=100;old13.cursor_micro_pct=25;
+  uint32_t legacy13[GS_LEGACY_V13_FIELDS]={0};
+  memcpy(legacy13,&old13,sizeof(legacy13)-4);legacy13[1]=13;legacy13[2]=sizeof(legacy13);
+  legacy13[GS_LEGACY_V13_FIELDS-1]=fnv1a_test((const unsigned char*)legacy13,sizeof(legacy13)-4);
+  GyroStickSettings v14={0};assert(gs_upgrade_v13_settings(legacy13,sizeof(legacy13),&v14));
+  assert(v14.sense_x==old13.sense_x&&v14.mouse_gain_pct==old13.mouse_gain_pct);
+  assert(v14.slow_gain==0&&v14.cursor_slow_gain==30000&&v14.cursor_slow_transition_deg==10&&v14.mouse_clutch_button==GS_CLUTCH_LEFT);
+  v14.mouse_clutch_button=7;v14.mouse_button=2;gs_seal_settings(&v14);assert(!gs_validate_settings(&v14));
+  v14.mouse_button=1;gs_seal_settings(&v14);assert(gs_validate_settings(&v14));
+  gs_effective_settings(&v14,true,&effective);assert(effective.slow_gain==30000&&effective.slow_transition_deg==10);
+  puts("PASS v13 migration, absolute slow gain and clutch conflicts");
   GsTestCommand test={GS_CONFIG_MAGIC,1000,32767,GS_STICK_RIGHT,0};gs_seal_test(&test);
   assert(gs_validate_test(&test,1850)&&!gs_validate_test(&test,1851)&&!gs_validate_test(&test,999));
   test.value=32768;gs_seal_test(&test);assert(!gs_validate_test(&test,1000));

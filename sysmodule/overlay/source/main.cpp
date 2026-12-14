@@ -29,7 +29,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v12_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v13_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v12_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v11_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v10_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v9_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
@@ -157,7 +158,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v12_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v13_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v12_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v11_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v10_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v9_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
@@ -226,7 +228,7 @@ public:
         const u64 selected=mouse?mouse_keys[cfg.mouse_button]:keys[cfg.cursor_button];
         line(114,std::string("Кнопка (HID): ")+((diag_local_buttons&selected)?"DOWN":"UP")+
                  "  Модуль: "+(status.live_key_down?"DOWN":"UP"));
-        line(166,std::string("Доп. режим: ")+(status.cursor_held?"ON":"OFF")+
+        if(!mouse)line(166,std::string("Доп. режим: ")+(status.cursor_held?"ON":"OFF")+
                  (status.live_saturated?"  MAX":""));
         line(142,"Гиро: "+std::to_string(status.gyro_mrad)+" мрад/с");
         if(mouse) {
@@ -240,13 +242,13 @@ public:
             line(354,"AutoPilot: "+std::to_string(status.live_mouse_result));
             line(382,"Activate: "+std::to_string(status.live_mouse_activation_result));
             line(410,status.live_mouse_activated?"HID активирован":"HID не активирован");
-            line(438,"Данные системного HID мыши");
+            line(438,std::string("Блокировка движения: ")+(status.live_mouse_clutch?"ON":"OFF"));
         } else {
             line(194,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
             line(222,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
             line(250,"GS X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
             line(278,"ST "+std::to_string(status.live_st_gain)+"%   GS/ST AD "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
-            line(306,"Микро GS/ST "+std::to_string(status.live_micro)+"/"+std::to_string(status.live_st_micro)+"%");
+            line(306,"Медл. "+std::to_string(status.live_slow_gain)+" до "+std::to_string(status.live_slow_transition_deg)+" град/с");
             const int cx=this->getX()+this->getWidth()/2,cy=top+401,radius=70;
             r->drawCircle(cx,cy,radius,false,color(0xFEEE));
             r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
@@ -422,6 +424,12 @@ std::string mouse_key_name(unsigned v){static const char *n[]={"L","R","ZL","ZR"
 std::string axis_name(unsigned v){return v==0?"X":v==1?"Y":"Z";}
 std::string pct(unsigned v){return std::to_string(v)+"%";}
 std::string ms(unsigned v){return std::to_string(v)+" мс";}
+std::string deg_per_second(unsigned v){return std::to_string(v)+" град/с";}
+std::string slow_gain_name(unsigned v){return v?std::to_string(v):"OFF";}
+std::string clutch_key_name(unsigned v){
+    static const char *n[]={"Влево","Вправо","Вниз","L3","R3","X","Y","ZL","ZR","OFF"};
+    return n[v<=GS_CLUTCH_OFF?v:GS_CLUTCH_OFF];
+}
 bool commit_field(uint32_t &field,uint32_t value,bool active_edit=false) {
     const auto previous=cfg;
     if(!active_edit && Clock::now()-last_save>std::chrono::seconds(1) && fresh_status())
@@ -644,7 +652,7 @@ public:
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.12 experimental");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.13 draft");
         auto *list=new List();
         switch(page) {
         case Page::Main:
@@ -697,8 +705,9 @@ public:
         case Page::GS:
             number(list,"Чувствительность GS X",cfg.sense_x,1000,2000000,49950);
             number(list,"Чувствительность GS Y",cfg.sense_y,1000,2000000,49950);
-            number(list,"Малые движения",cfg.gs_micro_pct,5,100,5,pct);
-            number(list,"Диапазон малых движений",cfg.gs_micro_range,5,60,5,pct);
+            number(list,"Чувств. медленного поворота",cfg.slow_gain,0,2000000,1000,slow_gain_name);
+            number(list,"Переход к обычной скорости",cfg.slow_transition_deg,1,90,1,deg_per_second);
+            heading(list,"Медленная: 0 = выкл.; не выше X/Y");
             number(list,"Быстрый поворот",cfg.gyro_speed_curve_pct,0,300,15,pct);
             number(list,"Резкий взмах",cfg.accel_boost,0,100,5,pct);
             number(list,"Сглаживание GS",cfg.smoothing_ms,0,200,10,ms);
@@ -709,15 +718,17 @@ public:
         case Page::ST:
             number(list,"Чувствительность ST",cfg.stick_gain_pct,50,250,10,pct);
             number(list,"Порог перехвата ST",cfg.stick_gate,300,10300,50);
-            number(list,"Малые отклонения ST",cfg.st_micro_pct,5,100,5,pct);
+            number(list,"Чувствительность у центра ST",cfg.st_micro_pct,5,100,5,pct);
             number(list,"Пауза после ST",cfg.stick_release_ms,0,200,10,ms);
             break;
         case Page::Deadzone:
-            toggle(list,"Синхронизация GS/ST",cfg.st_sync);
-            number(list,"Компенсация GS",cfg.anti_deadzone,0,32000,50);
-            number(list,"Компенсация ST",cfg.st_anti_deadzone,0,32000,50);
+            action(list,"Синхронизация GS/ST",cfg.st_sync?"ON":"OFF",[this]{
+                if(commit_field(cfg.st_sync,!cfg.st_sync))rebuild_pending=true;
+            });
+            number(list,"Мёртвая зона игры GS",cfg.anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Мёртвая зона игры ST",cfg.st_anti_deadzone,0,32000,50);
             cycle(list,"Форма GS",cfg.deadzone_shape,2,shape_name);
-            cycle(list,"Форма ST",cfg.st_shape,2,shape_name);
+            if(!cfg.st_sync)cycle(list,"Форма ST",cfg.st_shape,2,shape_name);
             number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
             heading(list,"Синхронизация: ST использует GS");
             break;
@@ -728,11 +739,11 @@ public:
                 [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_x,v));});
             number(list,"Чувствительность GS Y",cfg.cursor_gain_y_pct,10,400,10,
                 [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_y,v));});
-            number(list,"Малые движения GS",cfg.cursor_micro_pct,5,100,5,pct);
-            number(list,"Диапазон малых движений",cfg.cursor_micro_range,5,60,5,pct);
-            number(list,"Компенсация GS",cfg.cursor_anti_deadzone,0,32000,50);
-            number(list,"Компенсация ST",cfg.cursor_st_anti_deadzone,0,32000,50);
-            number(list,"Малые отклонения ST",cfg.cursor_st_micro_pct,5,100,5,pct);
+            number(list,"Чувств. медленного поворота",cfg.cursor_slow_gain,0,2000000,1000,slow_gain_name);
+            number(list,"Переход к обычной скорости",cfg.cursor_slow_transition_deg,1,90,1,deg_per_second);
+            number(list,"Мёртвая зона игры GS",cfg.cursor_anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Мёртвая зона игры ST",cfg.cursor_st_anti_deadzone,0,32000,50);
+            number(list,"Чувствительность у центра ST",cfg.cursor_st_micro_pct,5,100,5,pct);
             cycle(list,"Форма мёртвой зоны GS",cfg.cursor_shape,2,shape_name);
             number(list,"Чувствительность ST",cfg.cursor_stick_gain_pct,50,250,10,pct);
             number(list,"Быстрый поворот",cfg.cursor_fast_pct,0,300,15,pct);
@@ -741,13 +752,16 @@ public:
         case Page::Mouse: {
             auto *left=new Item("Левая кнопка мыши",mouse_key_name(cfg.mouse_left_button));
             auto *right=new Item("Правая кнопка мыши",mouse_key_name(cfg.mouse_button));
+            auto *clutch=new Item("Блокировка движения",clutch_key_name(cfg.mouse_clutch_button));
             auto remap=[left,right](bool is_left,u64 k){
                 if(!action_key(k))return false;
                 const auto old=cfg;
                 if(Clock::now()-last_save>std::chrono::seconds(1) && fresh_status())cfg.active=status.active;
                 auto &a=is_left?cfg.mouse_left_button:cfg.mouse_button;
                 auto &b=is_left?cfg.mouse_button:cfg.mouse_left_button;
-                const auto next=(a+1)%5;
+                auto next=(a+1)%5;
+                // Skip conflicting clutch assignments without changing it.
+                while(gs_mouse_clutch_conflict(cfg.mouse_clutch_button,next))next=(next+1)%5;
                 // A collision swaps the assignments, never duplicates a physical key.
                 if(next!=GS_MOUSE_BUTTON_OFF && next==b)b=a;
                 a=next;
@@ -758,7 +772,16 @@ public:
             };
             left->setClickListener([remap](u64 k){return remap(true,k);});
             right->setClickListener([remap](u64 k){return remap(false,k);});
-            list->addItem(left);list->addItem(right);
+            clutch->setClickListener([clutch](u64 k){
+                if(!action_key(k))return false;
+                auto next=(cfg.mouse_clutch_button+1)%(GS_CLUTCH_OFF+1);
+                while(gs_mouse_clutch_conflict(next,cfg.mouse_button)||
+                      gs_mouse_clutch_conflict(next,cfg.mouse_left_button))next=(next+1)%(GS_CLUTCH_OFF+1);
+                if(commit_field(cfg.mouse_clutch_button,next))clutch->setValue(clutch_key_name(next));
+                return true;
+            });
+            list->addItem(left);list->addItem(right);list->addItem(clutch);
+            heading(list,"Удержание: курсор неподвижен");
             cycle(list,"Действие ПКМ",cfg.mouse_toggle,2,[](unsigned v){return v?"Переключатель":"Удержание";});
             number(list,"Чувствительность мыши",cfg.mouse_gain_pct,25,GS_MOUSE_GAIN_MAX,25,pct);
             heading(list,"ЛКМ: удержание; OFF: без подмены");
@@ -800,7 +823,7 @@ public:
                 last_save=Clock::now();active_profile=0;rebuild_pending=true;return true;
             });
             action(list,"Закрыть оверлей полностью","A",[]{tsl::Overlay::get()->close();});
-            heading(list,"GyroStick / v0.12 experimental");
+            heading(list,"GyroStick / v0.13 draft");
             break;
         }
         frame->setContent(list);return frame;
@@ -889,7 +912,10 @@ public:
             r->drawString(key.c_str(),false,77,50,15,color(0xFFFF));
             std::string value="Нет данных";
             if(have_status) {
-                if(target==GS_TARGET_MOUSE)value=std::string(status.live_mouse_left?"ЛКМ ON":"ЛКМ OFF")+(status.live_mouse_right?" / ПКМ ON":" / ПКМ OFF");
+                if(target==GS_TARGET_MOUSE) {
+                    if(status.live_mouse_clutch)value="БЛОКИРОВКА";
+                    else value=std::string(status.live_mouse_left?"ЛКМ ON":"ЛКМ OFF")+(status.live_mouse_right?" / ПКМ ON":" / ПКМ OFF");
+                }
                 else value=std::to_string(status.virtual_radius*100/32767)+"%";
                 if(status.calibration_state==1)value="CAL...";
             }

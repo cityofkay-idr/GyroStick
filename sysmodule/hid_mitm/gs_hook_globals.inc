@@ -89,7 +89,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v12_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v13_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v12_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v11_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v10_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
@@ -119,7 +120,7 @@ void gs_load_settings(u64 now_ms) {
         }
         // Reset mouse latches on setting changes, without changing the HID sequence.
         if(input.target_stick!=gs_cfg.target_stick || input.mouse_button!=gs_cfg.mouse_button ||
-           input.mouse_left_button!=gs_cfg.mouse_left_button ||
+           input.mouse_left_button!=gs_cfg.mouse_left_button || input.mouse_clutch_button!=gs_cfg.mouse_clutch_button ||
            input.mouse_toggle!=gs_cfg.mouse_toggle || input.source!=gs_cfg.source ||
            input.active!=gs_cfg.active) gs_mouse_motion.reset();
         gs_loaded_generation=input.generation;

@@ -603,7 +603,7 @@ int main(void) {
     GyroStickSettings precision=gs_default_settings();
     precision.st_sync=1;precision.anti_deadzone=10000;precision.anti_deadzone_buffer=0;
     precision.stick_gain_pct=100;
-    precision.st_micro_pct=25;precision.gs_micro_pct=25;precision.gs_micro_range=20;
+    precision.st_micro_pct=25;precision.slow_gain=25000;precision.slow_transition_deg=10;
     precision.sense_x=100000;precision.sense_y=100000;precision.smoothing_ms=0;
     precision.gyro_speed_curve_pct=precision.accel_boost=0;
     precision.invert_x=0;precision.invert_y=0;precision.deadzone_mrad=15;seal(&precision);
@@ -620,6 +620,19 @@ int main(void) {
     for(int i=1;i<=100;i++){small.timestamp_ms+=10;small.wy=.015f+i*.003f;
         assert(gs_math_push(&pm,&small));assert(gs_math_apply(&pm,&precision,small.timestamp_ms,0,0,&xx,&yy));
         assert(xx>=prev&&xx<=32767);prev=xx;}
-    puts("PASS precision curve: continuous onset, monotonic response, shared ST compensation, saturation");
+    // Actual angular-rate threshold independent of the normal gain.
+    GyroStickSettings slow=gs_default_settings();slow.anti_deadzone=0;slow.anti_deadzone_buffer=0;
+    slow.smoothing_ms=slow.deadzone_mrad=slow.gyro_speed_curve_pct=slow.accel_boost=0;
+    slow.sense_x=slow.sense_y=100000;slow.slow_gain=10000;slow.slow_transition_deg=10;slow.invert_x=slow.invert_y=0;seal(&slow);
+    gs_math_reset(&pm);small.timestamp_ms+=10;small.wy=.01f;
+    assert(gs_math_push(&pm,&small)&&gs_math_apply(&pm,&slow,small.timestamp_ms,0,0,&xx,&yy));
+    assert(xx>=100&&xx<150);
+    slow.slow_gain=30000;seal(&slow);
+    int old_x=xx;assert(gs_math_apply(&pm,&slow,small.timestamp_ms,0,0,&xx,&yy)&&xx>old_x);
+    small.timestamp_ms+=10;small.wy=.2f;assert(gs_math_push(&pm,&small));
+    assert(gs_math_apply(&pm,&slow,small.timestamp_ms,0,0,&xx,&yy)&&xx==20000);
+    slow.slow_gain=10000;seal(&slow);
+    assert(gs_math_apply(&pm,&slow,small.timestamp_ms,0,0,&xx,&yy)&&xx==20000);
+    puts("PASS precision curve: physical speed transition, continuous onset, monotonic response, shared ST compensation, saturation");
     return 0;
 }

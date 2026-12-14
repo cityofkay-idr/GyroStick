@@ -43,6 +43,9 @@ static GyroStickSettings gs_legacy_defaults(void) {
     s.auto_calibrate=1;s.cursor_stick_gain_pct=s.stick_gain_pct;s.cursor_shape=s.deadzone_shape;
     s.st_shape=1;s.st_micro_pct=s.gs_micro_pct=s.cursor_st_micro_pct=100;
     s.gs_micro_range=s.cursor_micro_range=20;s.cursor_micro_pct=30;
+    s.slow_gain=0;s.slow_transition_deg=10;
+    s.cursor_slow_gain=30000;s.cursor_slow_transition_deg=10;
+    s.mouse_clutch_button=GS_CLUTCH_LEFT;
     gs_seal_settings(&s);
     return s;
 }
@@ -66,6 +69,9 @@ GyroStickSettings gs_default_settings(void) {
 }
 void gs_seal_settings(GyroStickSettings *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
+}
+bool gs_mouse_clutch_conflict(uint32_t clutch,uint32_t click) {
+    return (clutch==7&&click==2)||(clutch==8&&click==3);
 }
 bool gs_validate_settings(const GyroStickSettings *s) {
     return s && s->magic==GS_CONFIG_MAGIC && s->version==GS_CONFIG_VERSION &&
@@ -103,6 +109,12 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->cursor_st_micro_pct>=5 && s->cursor_st_micro_pct<=100 &&
        s->gs_micro_pct>=5 && s->gs_micro_pct<=100 && s->cursor_micro_pct>=5 && s->cursor_micro_pct<=100 &&
        s->gs_micro_range>=5 && s->gs_micro_range<=60 && s->cursor_micro_range>=5 && s->cursor_micro_range<=60 &&
+       s->slow_gain<=2000000 && s->cursor_slow_gain<=2000000 &&
+       s->slow_transition_deg>=1 && s->slow_transition_deg<=90 &&
+       s->cursor_slow_transition_deg>=1 && s->cursor_slow_transition_deg<=90 &&
+       s->mouse_clutch_button<=GS_CLUTCH_OFF &&
+       !gs_mouse_clutch_conflict(s->mouse_clutch_button,s->mouse_button) &&
+       !gs_mouse_clutch_conflict(s->mouse_clutch_button,s->mouse_left_button) &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
 // Preserve v4/v5 saved user settings during the v6 format upgrade.
@@ -274,6 +286,20 @@ bool gs_upgrade_v12_settings(const void *data,uint32_t bytes,GyroStickSettings *
     if(!gs_validate_settings(&s))return false;
     *output=s;return true;
 }
+bool gs_upgrade_v13_settings(const void *data,uint32_t bytes,GyroStickSettings *output) {
+    if(!data||!output||bytes!=GS_LEGACY_V13_FIELDS*4)return false;
+    uint32_t old[GS_LEGACY_V13_FIELDS];memcpy(old,data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC||old[1]!=13||old[2]!=sizeof(old)||
+       old[GS_LEGACY_V13_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))return false;
+    GyroStickSettings s=gs_legacy_defaults();
+    memcpy(&s,old,offsetof(GyroStickSettings,slow_gain));
+    // The former output-based % curve has no exact physical-speed equivalent.
+    s.slow_gain=s.gs_micro_pct==100?0:30000;
+    s.cursor_slow_gain=s.cursor_micro_pct==100?0:30000;
+    s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);gs_seal_settings(&s);
+    if(!gs_validate_settings(&s))return false;
+    *output=s;return true;
+}
 void gs_effective_settings(const GyroStickSettings *in,bool held,GyroStickSettings *out) {
     *out=*in;out->delay_ms=0;out->cross_enabled=0;
     if(held && in->cursor_enabled) {
@@ -283,6 +309,7 @@ void gs_effective_settings(const GyroStickSettings *in,bool held,GyroStickSettin
         out->anti_deadzone=in->cursor_anti_deadzone;out->deadzone_shape=in->cursor_shape;
         out->stick_gain_pct=in->cursor_stick_gain_pct;
         out->gs_micro_pct=in->cursor_micro_pct;out->gs_micro_range=in->cursor_micro_range;
+        out->slow_gain=in->cursor_slow_gain;out->slow_transition_deg=in->cursor_slow_transition_deg;
         out->st_anti_deadzone=in->cursor_st_anti_deadzone;out->st_micro_pct=in->cursor_st_micro_pct;
     }
     if(out->st_sync){out->st_anti_deadzone=out->anti_deadzone;out->st_shape=out->deadzone_shape;}
@@ -321,5 +348,6 @@ bool gs_validate_status(const GyroStickStatus *s) {
         s->live_key_down<=1 && s->live_mouse_virtual<=1 && s->live_mouse_native<=1 && s->live_mouse_right<=1 &&
         s->live_mouse_activated<=1 && s->live_mouse_left<=1 && s->live_mouse_left_down<=1 &&
         s->live_test<=1 && s->live_saturated<=1 && s->live_micro<=100 && s->live_st_micro<=100 &&
+        s->live_slow_gain<=2000000 && s->live_slow_transition_deg<=90 && s->live_mouse_clutch<=1 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }

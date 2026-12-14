@@ -227,7 +227,8 @@ void HidSharedMemoryEntry::Tick() {
     gs_diag_cursor=cursor_held;
     gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;
     gs_live.live_st_gain=effective.stick_gain_pct;gs_live.live_ad=effective.anti_deadzone;
-    gs_live.live_micro=effective.gs_micro_pct;gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
+    gs_live.live_micro=effective.gs_micro_pct;
+    gs_live.live_slow_gain=effective.slow_gain;gs_live.live_slow_transition_deg=effective.slow_transition_deg;gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
     gs_live.live_st_micro=effective.st_micro_pct;gs_live.live_fast=effective.gyro_speed_curve_pct;
     gs_live.live_test=gs_test_active;
     gs_live.live_saturated=fresh&&(abs(adjusted_x)>=32767||abs(adjusted_y)>=32767);
@@ -260,6 +261,7 @@ void HidSharedMemoryEntry::Tick() {
     const bool was_mouse_virtual=gs_mouse_virtual;
     gs_mouse_virtual=false;
     gs_mouse_mask=0;
+    gs_live.live_mouse_clutch=0;
     if(mouse_wanted) {
         if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset) {
             gs_mouse_motion.reset();
@@ -278,6 +280,17 @@ void HidSharedMemoryEntry::Tick() {
         rate.lateral_on=rate.lateral_y_on=rate.cross_enabled=0;
         rate.gyro_speed_curve_pct=rate.accel_boost=rate.delay_ms=0;
         gs_seal_settings(&rate);
+        const u64 clutch_keys[10]={HidNpadButton_Left,HidNpadButton_Right,HidNpadButton_Down,
+            HidNpadButton_StickL,HidNpadButton_StickR,HidNpadButton_X,HidNpadButton_Y,
+            HidNpadButton_ZL,HidNpadButton_ZR,0};
+        const u64 clutch_key=clutch_keys[gs_cfg.mouse_clutch_button];
+        const bool clutch=(native_pad.buttons&clutch_key)!=0;
+        // Discard filter history during repositioning and first resumed sample.
+        // Preserve calibration, ownership, and click latches.
+        if(clutch || gs_mouse_motion.clutched) {
+            gs_math.filtering=false;gs_math.last_calc_ms=0;
+            gs_math.smoothed_x=gs_math.smoothed_y=0;
+        }
         int vx=0,vy=0;
         const bool motion_ok=gs_math_apply(&gs_math,&rate,now,0,0,&vx,&vy) &&
                              gs_math.calibration_state==2 &&
@@ -296,11 +309,14 @@ void HidSharedMemoryEntry::Tick() {
             ((buttons&HidNpadButton_Up) && (buttons&mouse_keys));
         gs_mouse_motion.step(now,vx,-vy,gs_cfg.mouse_gain_pct,
                              (buttons&key)!=0,
-                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord,(buttons&left_key)!=0);
+                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord,(buttons&left_key)!=0,clutch);
         gs_mouse_virtual=gs_publish_mouse(now);
         // Do not swallow the game's shoulder button until the system accepts
         // the virtual mouse AND a usable calibrated sensor is available.
-        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord)gs_mouse_mask=mouse_keys;
+        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord) {
+            gs_mouse_mask=mouse_keys|clutch_key;
+            gs_live.live_mouse_clutch=gs_mouse_motion.clutched;
+        }
     } else gs_release_mouse();
     // The operating system now publishes mouse samples. Mirror its entire
     // native LIFO with the original guard/sequence; never synthesize a ring.

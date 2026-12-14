@@ -325,11 +325,9 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     if(mag<=dead || mag<=0.000001f) {
         x=y=0;
     } else {
-        // Only half of the noise gate is deducted after recognition. The old
-        // code deducted the whole threshold and lost sub-degree aim again.
-        // Precision mode removes the full noise threshold; legacy linear
-        // profiles and mouse retain their tested response.
-        const float scale=(mag-(config->gs_micro_pct<100 && config->target_stick!=GS_TARGET_MOUSE?dead:0.5f*dead))/mag;
+        // Fixed noise treatment, independent of sensitivity settings.
+        // Preserve the mouse rate path; stick precision starts at zero.
+        const float scale=(mag-(config->target_stick==GS_TARGET_MOUSE?0.5f*dead:dead))/mag;
         x*=scale;
         y*=scale;
     }
@@ -349,8 +347,18 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     const float angular_speed=hypotf(horizontal,wx);
     const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
     boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
-    const float vx=x*(float)config->sense_x*boost;
-    const float vy=y*(float)config->sense_y*boost;
+    // Blend actual angular-rate gains before output compensation.
+    // Transition is measured in degrees/s, not % of stick output.
+    float gx=(float)config->sense_x,gy=(float)config->sense_y;
+    if(config->target_stick!=GS_TARGET_MOUSE && config->slow_gain) {
+        const float transition=(float)config->slow_transition_deg*0.01745329252f;
+        const float q=clamp((mag-dead)/maxf(0.000001f,transition-dead),0.0f,1.0f);
+        const float blend=q*q*(3.0f-2.0f*q);
+        const float sx=minf(gx,(float)config->slow_gain),sy=minf(gy,(float)config->slow_gain);
+        gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
+    }
+    const float vx=x*gx*boost;
+    const float vy=y*gy*boost;
     const float speed=hypotf(x,y);
 
     // Adapt smoothing to use much less delay at the speeds needed for
@@ -475,8 +483,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     float output_y=m->smoothed_y+m->lateral_filtered_y;
     m->last_pre_x=output_x;
     m->last_pre_y=output_y;
-    if(config->target_stick!=GS_TARGET_MOUSE)
-        shape_micro(&output_x,&output_y,config->gs_micro_pct,config->gs_micro_range);
     compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
     // Gyro/gesture mode is exclusive. Never mix with physical stick.
     *ox=clamp_stick(output_x);
