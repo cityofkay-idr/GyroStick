@@ -640,7 +640,7 @@ public:
             enabled=toggle(list,"GyroStick",cfg.active,false,true);
             mode_row=cycle(list,"Режим управления",cfg.target_stick,3,mode_name);
             profile_title=action(list,"Профили",active_profile?read_profile_name(active_profile):">",[]{tsl::changeTo<GyroGui>(Page::Profiles);});
-            calibration=action(list,"Калибровка",have_status?calibration_string(status.calibration_state):"A",[]{
+            calibration=action(list,"Ручная калибровка",have_status?calibration_string(status.calibration_state):"A",[]{
                 commit_field(cfg.calibrate_nonce,cfg.calibrate_nonce+1);
             });
             hud_row=toggle(list,"Плавающее окно GS",cfg.hud_stick);
@@ -786,9 +786,10 @@ public:
         case Page::System:
             cycle(list,"Источник",cfg.source,3,source_string);
             cycle(list,"Ориентация приставки",cfg.orientation_mode,3,orientation_string);
-            toggle(list,"Автокалибровка (5 мин)",cfg.auto_calibrate);
+            toggle(list,cfg.target_stick==GS_TARGET_MOUSE?"Автокалибровка мыши (5 мин)":"Адаптивная калибровка при старте",cfg.auto_calibrate);
             toggle(list,"Частые показания HID",cfg.diagnostics_on);
-            heading(list,"Калибровка при неподвижности");
+            heading(list,"Ручная: положи приставку неподвижно");
+            if(cfg.target_stick!=GS_TARGET_MOUSE)heading(list,"Адаптивная: только при старте, без таймера");
             confirm(list,"Сброс настроек",[this]{
                 const auto old=cfg;
                 cfg=gs_default_settings();cfg.generation=old.generation;
