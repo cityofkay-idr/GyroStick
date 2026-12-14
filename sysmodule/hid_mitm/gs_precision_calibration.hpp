@@ -33,7 +33,7 @@ class GsPrecisionCalibration {
     GamepadMotionSettings settings{};
     GamepadMotionHelpers::GyroCalibration data{};
     GamepadMotionHelpers::AutoCalibration calibration{};
-    uint64_t last=0;
+    uint64_t last=0,last_report=0;
     bool running=false;
 public:
     GsPrecisionCalibration() {
@@ -43,13 +43,14 @@ public:
     GsPrecisionCalibration(const GsPrecisionCalibration&)=delete;
     GsPrecisionCalibration& operator=(const GsPrecisionCalibration&)=delete;
     void reset() {
-        calibration.Reset();data={};last=0;running=false;
+        calibration.Reset();data={};last=last_report=0;running=false;
     }
     bool observe(uint64_t stamp,float dt,float x,float y,float z,
                  float ax,float ay,float az,const float old_bias[3],
-                 bool already_calibrated,bool allowed,float bias[3],bool manual=true) {
+                 bool already_calibrated,bool allowed,float bias[3],bool manual=true,uint64_t report_id=0) {
         if(!allowed){reset();return false;}
-        if(last==stamp&&running)return false;
+        const uint64_t key=report_id?report_id:stamp;
+        if(last_report==key&&running)return false;
         constexpr float rad_to_deg=57.29577951308232f;
         constexpr float deg_to_rad=0.0174532925199432958f;
         const float rx=x-old_bias[0],ry=y-old_bias[1],rz=z-old_bias[2];
@@ -62,14 +63,14 @@ public:
            !std::isfinite(dt)||dt<=0||dt>0.05f){
             reset();return false;
         }
-        if(running && (stamp<=last || stamp-last>50))reset();
+        if(running && (key<last_report || stamp<last || stamp-last>50))reset();
         if(!running) {
             data={old_bias[0]*rad_to_deg,old_bias[1]*rad_to_deg,
                   old_bias[2]*rad_to_deg,1.0f,1};
             calibration.Reset();
             running=true;
         }
-        last=stamp;
+        last=stamp;last_report=key;
         // Upstream algorithm expects deg/s and g, uses a 2 s stillness window
         // and accumulates confidence before accepting. No sensor fusion yaw guess.
         const bool changed=calibration.AddSampleStillness(
