@@ -789,7 +789,10 @@ public:
             toggle(list,cfg.target_stick==GS_TARGET_MOUSE?"Автокалибровка мыши (5 мин)":"Адаптивная калибровка при старте",cfg.auto_calibrate);
             toggle(list,"Частые показания HID",cfg.diagnostics_on);
             heading(list,"Ручная: положи приставку неподвижно");
-            if(cfg.target_stick!=GS_TARGET_MOUSE)heading(list,"Адаптивная: только при старте, без таймера");
+            if(cfg.target_stick!=GS_TARGET_MOUSE) {
+                heading(list,"Адаптивная: при старте, без повтора");
+                heading(list,"Для точного нуля всех осей — ручная");
+            }
             confirm(list,"Сброс настроек",[this]{
                 const auto old=cfg;
                 cfg=gs_default_settings();cfg.generation=old.generation;
