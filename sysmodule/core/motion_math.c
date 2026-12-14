@@ -129,9 +129,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     const float engage=(float)config->stick_gate;
     const float release=engage*0.60f; // hysteresis prevents jitter at the border
 
-    if(physical_mag>=engage)m->stick_active=true;
-    if(m->stick_active) {
-        if(physical_mag>release) {
+    const bool owns=gs_stick_owns(m->stick_active,physical_mag,engage);
+    if(owns || m->stick_active) {
+        if(owns) {
+            m->stick_active=true;
             // Only the original stick operates. Gyro is not calculated or mixed.
             m->mode=1;
             if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
