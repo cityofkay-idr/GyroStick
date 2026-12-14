@@ -7,6 +7,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_math_reset(&gs_math);
         gs_reset_precision_clock();
         gs_source_used=0;
+        gs_last_fused_observed=false;gs_last_fused_stamp=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
         gs_test_active=false;gs_test={};gs_test_read_ms=0;
@@ -168,8 +169,11 @@ void HidSharedMemoryEntry::Tick() {
        (gs_cfg.source==2 || (gs_cfg.source==0 && !have_gyro))) {
         if(!started_ && !game_registered_ && !sensor_poisoned) StartSensor();
         gyro::Input input{};
-        if(ReadSensor(input) && (gs_cfg.target_stick!=GS_TARGET_MOUSE || input.sample!=last_fused_sample_)) {
+        if(ReadSensor(input) && (gs_cfg.target_stick==GS_TARGET_MOUSE ?
+            input.sample!=last_fused_sample_ : !gs_last_fused_observed ||
+            input.sample!=last_fused_sample_ || input.timestamp!=gs_last_fused_stamp)) {
             last_fused_sample_=input.sample;
+            gs_last_fused_stamp=input.timestamp;gs_last_fused_observed=true;
             GsMotion sample{};
             sample.timestamp_ms=now;
             sample.wx=input.raw[3];
