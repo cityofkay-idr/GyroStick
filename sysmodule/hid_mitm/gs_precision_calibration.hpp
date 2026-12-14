@@ -7,6 +7,28 @@
 // gs_auto_calibration.hpp still controls requests; this object owns only
 // a candidate, never the live bias until a stillness window is accepted.
 // Do not copy: upstream AutoCalibration holds pointers to these members.
+// Adaptive startup estimates only the gravity-observable plane; manual
+// calibration explicitly assumes the user has placed the device at rest.
+inline void gs_precision_bias_candidate(const float candidate[3],const float prior[3],
+                                        float ax,float ay,float az,bool manual,float out[3]) {
+    const float g2=ax*ax+ay*ay+az*az;
+    if(manual){for(unsigned k=0;k<3;k++)out[k]=candidate[k];return;}
+    if(!std::isfinite(g2)||g2<0.81f||g2>1.21f){for(unsigned k=0;k<3;k++)out[k]=prior[k];return;}
+    const float delta[3]={candidate[0]-prior[0],candidate[1]-prior[1],candidate[2]-prior[2]};
+    const float parallel=(delta[0]*ax+delta[1]*ay+delta[2]*az)/g2;
+    out[0]=candidate[0]-parallel*ax;
+    out[1]=candidate[1]-parallel*ay;
+    out[2]=candidate[2]-parallel*az;
+}
+
+// A bounded, one-shot adaptive startup window, never a periodic timer.
+struct GsPrecisionRequest {
+    bool manual=false;
+    uint64_t started=0;
+    void start(uint64_t now,bool explicit_request){started=now;manual=explicit_request;}
+    bool expired(uint64_t now) const {return now<started || now-started>=10000;}
+    bool initial(bool enabled,bool calibrated) const {return enabled&&!calibrated;}
+};
 class GsPrecisionCalibration {
     GamepadMotionSettings settings{};
     GamepadMotionHelpers::GyroCalibration data{};
@@ -25,7 +47,7 @@ public:
     }
     bool observe(uint64_t stamp,float dt,float x,float y,float z,
                  float ax,float ay,float az,const float old_bias[3],
-                 bool already_calibrated,bool allowed,float bias[3]) {
+                 bool already_calibrated,bool allowed,float bias[3],bool manual=true) {
         if(!allowed){reset();return false;}
         if(last==stamp&&running)return false;
         constexpr float rad_to_deg=57.29577951308232f;
@@ -58,7 +80,7 @@ public:
         if(!std::isfinite(candidate[0])||!std::isfinite(candidate[1])||!std::isfinite(candidate[2])){
             reset();return false;
         }
-        for(unsigned i=0;i<3;i++)bias[i]=candidate[i];
+        gs_precision_bias_candidate(candidate,old_bias,ax,ay,az,manual,bias);
         reset();return true;
     }
 };
