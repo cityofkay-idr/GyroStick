@@ -39,6 +39,7 @@ u32 gs_mouse_source=0;
 size_t gs_mouse_pad=GS_NO_PAD_RING;
 GsAutoCalibration gs_auto{};
 GsPrecisionCalibration gs_precision_cal;
+GsPrecisionRequest gs_precision_request;
 u64 gs_precision_seq=0,gs_precision_ns=0,gs_precision_wall=0;
 u32 gs_precision_source=0;
 bool gs_precision_seen=false;
