@@ -20,26 +20,17 @@ std::atomic<bool> overlay_visible{false},test_page_active{false};
 u64 diag_local_buttons=0;
 
 bool read_cfg() {
-    FILE *f=fopen(GS_CONFIG_PATH,"rb");
-    if(!f)return false;
-    GyroStickSettings temp{};
-    const size_t bytes=fread(&temp,1,sizeof(temp),f);
-    fclose(f);
-    if(bytes==sizeof(temp)&&gs_validate_settings(&temp)){
-        cfg=temp;return true;
-    }
-    GyroStickSettings upgraded{};
-    if(gs_upgrade_v13_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v12_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v11_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v10_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v9_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v6_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v5_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
-       gs_upgrade_v4_settings(&temp,static_cast<uint32_t>(bytes),&upgraded)){
-        cfg=upgraded;return true;
+    const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
+    for(const char *path:{GS_CONFIG_PATH,backup.c_str()}) {
+        FILE *f=fopen(path,"rb");
+        if(!f)continue;
+        GyroStickSettings temp{};
+        const size_t bytes=fread(&temp,1,sizeof(temp),f);
+        const bool exact=fgetc(f)==EOF && !ferror(f);
+        fclose(f);
+        if(exact&&bytes==sizeof(temp)&&gs_validate_settings(&temp)){
+            cfg=temp;return true;
+        }
     }
     return false;
 }
@@ -58,7 +49,7 @@ bool save_cfg() {
     cfg.generation++;
     gs_seal_settings(&cfg);
     if(!gs_validate_settings(&cfg))return false;
-    const char *tmp="sdmc:/config/gyrostick/settings.tmp";
+    const char *tmp="sdmc:/config/gyrostick/settings-v15.tmp";
     FILE *f=fopen(tmp,"wb");
     if(!f)return false;
     bool ok=fwrite(&cfg,1,sizeof(cfg),f)==sizeof(cfg);
@@ -66,8 +57,18 @@ bool save_cfg() {
     if(!ok){remove(tmp);return false;}
     // FAT rename is not guaranteed atomic on a crash, but the checksum
     // rejects a partial/invalid configuration and the module uses last good.
-    remove(GS_CONFIG_PATH);
-    if(rename(tmp,GS_CONFIG_PATH)!=0){remove(tmp);return false;}
+    const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
+    FILE *old=fopen(GS_CONFIG_PATH,"rb");
+    const bool exists=old!=nullptr;
+    if(old)fclose(old);
+    if(exists) {
+        remove(backup.c_str());
+        if(rename(GS_CONFIG_PATH,backup.c_str())!=0){remove(tmp);return false;}
+    }
+    if(rename(tmp,GS_CONFIG_PATH)!=0){
+        if(exists)rename(backup.c_str(),GS_CONFIG_PATH);
+        remove(tmp);return false;
+    }
     return true;
 }
 std::string source_string(unsigned source) {
@@ -75,25 +76,11 @@ std::string source_string(unsigned source) {
     if(source==2)return "Консоль";
     return "Авто";
 }
-// Very fine 1 mrad/s steps near zero, wide range for noisy hardware.
-constexpr uint32_t gyro_deadzone_steps[21]={
-     0,1,2,3,4,5,6,7,8,9,10,12,15,20,30,40,60,100,150,220,300
-};
-u8 gyro_deadzone_index(uint32_t v) {
-    u8 best=0;
-    uint32_t distance=0xFFFFFFFFu;
-    for(u8 i=0;i<21;i++){
-        const uint32_t candidate=gyro_deadzone_steps[i];
-        const uint32_t delta=v>candidate?v-candidate:candidate-v;
-        if(delta<distance){distance=delta;best=i;}
-    }
-    return best;
-}
 // Four numbered, independent snapshots. Profiles contain the complete
 // validated settings. Loading never changes the current enable state
 // or accidentally re-requests sensor calibration.
 std::string profile_name_path(unsigned slot) {
-    return "sdmc:/config/gyrostick/profile"+
+    return "sdmc:/config/gyrostick/profile-v15-"+
            std::to_string(slot)+".name";
 }
 std::string read_profile_name(unsigned slot) {
@@ -126,7 +113,7 @@ bool write_profile_name(unsigned slot,const std::string &name) {
     return true;
 }
 std::string profile_path(unsigned slot) {
-    return "sdmc:/config/gyrostick/profile"+
+    return "sdmc:/config/gyrostick/profile-v15-"+
            std::to_string(slot)+".bin";
 }
 bool write_profile(unsigned slot) {
@@ -155,22 +142,9 @@ bool read_profile(unsigned slot) {
     if(!f)return false;
     GyroStickSettings value{};
     const size_t bytes=fread(&value,1,sizeof(value),f);
+    const bool exact=fgetc(f)==EOF&&!ferror(f);
     fclose(f);
-    if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
-        GyroStickSettings migrated{};
-        if(!(gs_upgrade_v13_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v12_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v11_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v10_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v9_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v6_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v5_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
-             gs_upgrade_v4_settings(&value,static_cast<uint32_t>(bytes),&migrated)))
-            return false;
-        value=migrated;
-    }
+    if(!exact||bytes!=sizeof(value)||!gs_validate_settings(&value))return false;
     const GyroStickSettings previous=cfg;
     value.active=cfg.active;
     value.generation=cfg.generation; // save_cfg increments for HID reload
@@ -185,10 +159,6 @@ bool read_profile(unsigned slot) {
 std::string cursor_button_string(unsigned v) {
     static const char *names[]={"ZL","ZR","L","R","X","Y"};
     return v<6?names[v]:"ZL";
-}
-std::string cross_string(unsigned n) {
-    const int val=(int)n-100;
-    return (val>0?"+":"")+std::to_string(val)+"%";
 }
 std::string gesture_string(unsigned mode) {
     return mode==0?"Ускорение":"Импульс";
@@ -248,7 +218,7 @@ public:
             line(222,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
             line(250,"GS X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
             line(278,"ST "+std::to_string(status.live_st_gain)+"%   GS/ST AD "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
-            line(306,"Медл. "+std::to_string(status.live_slow_gain)+" до "+std::to_string(status.live_slow_transition_deg)+" град/с");
+            line(306,"Фильтр "+std::to_string(cfg.smoothing_ms)+" мс; порог "+std::to_string(cfg.deadzone_mrad)+" мрад/с");
             const int cx=this->getX()+this->getWidth()/2,cy=top+401,radius=70;
             r->drawCircle(cx,cy,radius,false,color(0xFEEE));
             r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
@@ -419,13 +389,11 @@ bool fresh_status() {
            now-last_observed_change<std::chrono::seconds(3);
 }
 std::string mode_name(unsigned v) {return v==GS_TARGET_MOUSE?"Мышь":v==GS_STICK_LEFT?"LS":"RS";}
-std::string shape_name(unsigned v){return v?"По осям":"Круг";}
+std::string shape_name(unsigned v){return v?"Квадрат":"Круг";}
 std::string mouse_key_name(unsigned v){static const char *n[]={"L","R","ZL","ZR","OFF"};return n[v<=4?v:4];}
 std::string axis_name(unsigned v){return v==0?"X":v==1?"Y":"Z";}
 std::string pct(unsigned v){return std::to_string(v)+"%";}
 std::string ms(unsigned v){return std::to_string(v)+" мс";}
-std::string deg_per_second(unsigned v){return std::to_string(v)+" град/с";}
-std::string slow_gain_name(unsigned v){return v?std::to_string(v):"OFF";}
 std::string clutch_key_name(unsigned v){
     static const char *n[]={"Влево","Вправо","Вниз","L3","R3","X","Y","ZL","ZR","OFF"};
     return n[v<=GS_CLUTCH_OFF?v:GS_CLUTCH_OFF];
@@ -652,7 +620,7 @@ public:
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.13 draft");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.14 precision draft");
         auto *list=new List();
         switch(page) {
         case Page::Main:
@@ -703,23 +671,20 @@ public:
             });
             break;
         case Page::GS:
-            number(list,"Чувствительность GS X",cfg.sense_x,1000,2000000,49950);
-            number(list,"Чувствительность GS Y",cfg.sense_y,1000,2000000,49950);
-            number(list,"Чувств. медленного поворота",cfg.slow_gain,0,2000000,1000,slow_gain_name);
-            number(list,"Переход к обычной скорости",cfg.slow_transition_deg,1,90,1,deg_per_second);
-            heading(list,"Медленная: 0 = выкл.; не выше X/Y");
+            heading(list,"Единицы стика на 1 рад/с");
+            number(list,"Чувствительность X",cfg.sense_x,GS_GAIN_MIN,GS_GAIN_MAX,1000);
+            number(list,"Чувствительность Y",cfg.sense_y,GS_GAIN_MIN,GS_GAIN_MAX,1000);
             number(list,"Быстрый поворот",cfg.gyro_speed_curve_pct,0,300,15,pct);
             number(list,"Резкий взмах",cfg.accel_boost,0,100,5,pct);
-            number(list,"Сглаживание GS",cfg.smoothing_ms,0,200,10,ms);
-            number(list,"Шум гироскопа",cfg.deadzone_mrad,0,300,1,[](unsigned v){return std::to_string(v)+" мрад/с";});
-            toggle(list,"Инверсия X",cfg.invert_x,true);
+            number(list,"Окно фильтра",cfg.smoothing_ms,0,200,5,ms);
+            number(list,"Порог шума гироскопа",cfg.deadzone_mrad,0,300,1,[](unsigned v){return std::to_string(v)+" мрад/с";});
+            toggle(list,"Инверсия X",cfg.invert_x);
             toggle(list,"Инверсия Y",cfg.invert_y);
             break;
         case Page::ST:
             number(list,"Чувствительность ST",cfg.stick_gain_pct,50,250,10,pct);
             number(list,"Порог перехвата ST",cfg.stick_gate,300,10300,50);
             number(list,"Чувствительность у центра ST",cfg.st_micro_pct,5,100,5,pct);
-            number(list,"Пауза после ST",cfg.stick_release_ms,0,200,10,ms);
             break;
         case Page::Deadzone:
             action(list,"Синхронизация GS/ST",cfg.st_sync?"ON":"OFF",[this]{
@@ -735,12 +700,9 @@ public:
         case Page::Extra:
             toggle(list,"Дополнительный режим",cfg.cursor_enabled);
             cycle(list,"Удерживаемая кнопка",cfg.cursor_button,6,cursor_button_string);
-            number(list,"Чувствительность GS X",cfg.cursor_gain_x_pct,10,400,10,
-                [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_x,v));});
-            number(list,"Чувствительность GS Y",cfg.cursor_gain_y_pct,10,400,10,
-                [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_y,v));});
-            number(list,"Чувств. медленного поворота",cfg.cursor_slow_gain,0,2000000,1000,slow_gain_name);
-            number(list,"Переход к обычной скорости",cfg.cursor_slow_transition_deg,1,90,1,deg_per_second);
+            heading(list,"Независимые X/Y, единиц на рад/с");
+            number(list,"Чувствительность X",cfg.cursor_sense_x,GS_GAIN_MIN,GS_GAIN_MAX,1000);
+            number(list,"Чувствительность Y",cfg.cursor_sense_y,GS_GAIN_MIN,GS_GAIN_MAX,1000);
             number(list,"Мёртвая зона игры GS",cfg.cursor_anti_deadzone,0,32000,50);
             if(!cfg.st_sync)number(list,"Мёртвая зона игры ST",cfg.cursor_st_anti_deadzone,0,32000,50);
             number(list,"Чувствительность у центра ST",cfg.cursor_st_micro_pct,5,100,5,pct);
@@ -814,7 +776,7 @@ public:
             toggle(list,"Автокалибровка (5 мин)",cfg.auto_calibrate);
             toggle(list,"Частые показания HID",cfg.diagnostics_on);
             heading(list,"Калибровка при неподвижности");
-            confirm(list,"Сброс: Astroneer",[this]{
+            confirm(list,"Сброс настроек",[this]{
                 const auto old=cfg;
                 cfg=gs_default_settings();cfg.generation=old.generation;
                 cfg.hud_stick=old.hud_stick;cfg.hud_clock=old.hud_clock;
@@ -823,7 +785,7 @@ public:
                 last_save=Clock::now();active_profile=0;rebuild_pending=true;return true;
             });
             action(list,"Закрыть оверлей полностью","A",[]{tsl::Overlay::get()->close();});
-            heading(list,"GyroStick / v0.13 draft");
+            heading(list,"GyroStick / v0.14 precision draft");
             break;
         }
         frame->setContent(list);return frame;

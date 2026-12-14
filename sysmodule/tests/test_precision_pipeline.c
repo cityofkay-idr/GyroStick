@@ -11,15 +11,15 @@ static GyroStickSettings config(void) {
     c.sense_x=c.sense_y=100000;
     c.smoothing_ms=20;c.deadzone_mrad=0;
     c.anti_deadzone=c.anti_deadzone_buffer=0;
-    c.cursor_anti_deadzone=0;c.cursor_slow_gain=c.slow_gain=0;
-    c.cursor_gain_x_pct=c.cursor_gain_y_pct=50;
+    c.cursor_anti_deadzone=0;
+    c.cursor_sense_x=c.cursor_sense_y=50000;
     c.gyro_speed_curve_pct=c.cursor_fast_pct=c.accel_boost=0;
     c.invert_x=c.invert_y=c.orientation_mode=0;
-    c.lateral_on=c.lateral_y_on=c.cross_enabled=c.delay_ms=0;
+    c.lateral_on=c.lateral_y_on=0;
     c.stick_gain_pct=100;c.cursor_stick_gain_pct=150;
     c.st_sync=0;c.st_anti_deadzone=0;c.st_micro_pct=100;
     c.cursor_st_anti_deadzone=0;c.cursor_st_micro_pct=100;
-    c.stick_release_ms=0;c.cursor_enabled=1;
+    c.cursor_enabled=1;
     gs_seal_settings(&c);assert(gs_validate_settings(&c));
     return c;
 }
@@ -71,7 +71,7 @@ int main(void) {
        Toggle twice on the same report; no extra filter sample. */
     c=config();c.smoothing_ms=0;gs_seal_settings(&c);init(&m);
     feed(&m,100,6,0,.005f);apply(&m,&c,100,0,0,&x,&y);
-    assert(abs(x-1667)<=1);
+    assert(abs(x-10472)<=1);
     gs_effective_settings(&c,true,&extra);
     apply(&m,&extra,100,0,0,&u,&v);assert(abs(2*u-x)<=2&&v==0);
     apply(&m,&c,100,0,0,&u,&v);assert(u==x&&v==0);
@@ -80,10 +80,7 @@ int main(void) {
     apply(&m,&extra,100,12000,-2000,&u,&v);
     assert(m.mode==1&&u==18000&&v==-3000);
     apply(&m,&c,100,100,0,&u,&v);assert(m.mode==3&&u==x&&v==0);
-    c.stick_release_ms=30;gs_seal_settings(&c);
-    apply(&m,&c,100,10000,0,&u,&v);
-    apply(&m,&c,105,100,0,&u,&v);assert(m.mode==2&&u==0&&v==0);
-    feed(&m,135,6,0,.030f);apply(&m,&c,135,100,0,&u,&v);assert(m.mode==3&&u==x);
+    feed(&m,135,6,0,.035f);apply(&m,&c,135,0,0,&u,&v);assert(m.mode==3&&u==x);
     /* No stale command after a gap: physical input survives. */
     assert(!gs_math_apply(&m,&c,186,11,-7,&u,&v)&&u==11&&v==-7);
     feed(&m,190,0,0,.005f);apply(&m,&c,190,0,0,&u,&v);assert(u==0&&v==0);

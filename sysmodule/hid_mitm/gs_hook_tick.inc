@@ -266,8 +266,7 @@ void HidSharedMemoryEntry::Tick() {
     gs_diag_cursor=cursor_held;
     gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;
     gs_live.live_st_gain=effective.stick_gain_pct;gs_live.live_ad=effective.anti_deadzone;
-    gs_live.live_micro=effective.gs_micro_pct;
-    gs_live.live_slow_gain=effective.slow_gain;gs_live.live_slow_transition_deg=effective.slow_transition_deg;gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
+    gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
     gs_live.live_st_micro=effective.st_micro_pct;gs_live.live_fast=effective.gyro_speed_curve_pct;
     gs_live.live_test=gs_test_active;
     gs_live.live_saturated=fresh&&(abs(adjusted_x)>=32767||abs(adjusted_y)>=32767);
@@ -317,10 +316,13 @@ void HidSharedMemoryEntry::Tick() {
         // acceleration gestures, no stick takeover and no cursor curve.
         GyroStickSettings rate=gs_cfg;
         rate.sense_x=rate.sense_y=1000;
+        // Frozen mouse defaults: previous numeric turns/s cutoff and EMA.
+        // The physical GS noise/window controls no longer reinterpret them.
+        rate.deadzone_mrad=15;rate.smoothing_ms=10;
         rate.anti_deadzone=rate.anti_deadzone_buffer=0;
-        rate.gs_micro_pct=100;rate.st_sync=0;rate.st_anti_deadzone=0;rate.st_micro_pct=100;
-        rate.lateral_on=rate.lateral_y_on=rate.cross_enabled=0;
-        rate.gyro_speed_curve_pct=rate.accel_boost=rate.delay_ms=0;
+        rate.st_sync=0;rate.st_anti_deadzone=0;rate.st_micro_pct=100;
+        rate.lateral_on=rate.lateral_y_on=0;
+        rate.gyro_speed_curve_pct=rate.accel_boost=0;
         gs_seal_settings(&rate);
         const u64 clutch_keys[10]={HidNpadButton_Left,HidNpadButton_Right,HidNpadButton_Down,
             HidNpadButton_StickL,HidNpadButton_StickR,HidNpadButton_X,HidNpadButton_Y,

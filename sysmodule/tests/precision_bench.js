@@ -24,8 +24,8 @@ function runPrecisionBench(){
  function cutoff(x,y,d){const n=Math.hypot(x,y);if(n<=d||n<=1e-9)return [0,0];const k=d>0?clamp((n-d)/d,0,1):1;return [x*k,y*k];}
  function map(x,y,ad,buf,shape){const n=shape?Math.max(Math.abs(x),Math.abs(y)):Math.hypot(x,y);if(n<=1e-6)return [0,0];const floor=ad?Math.min(32600,ad+buf):0;const s=(floor+(32767-floor)*clamp(n/32767,0,1))/n;return [x*s,y*s];}
  function output(f,t,dt,x,y,opts={}){const {window=.020,noise=.015,gain=100000,ad=0,shape=1,buffer=0}=opts;
-   const v=filter(f,t,dt,window,T,x*D,y*D);const c=cutoff(...v,noise);return map(c[0]*gain/TAU,c[1]*gain/TAU,ad,buffer,shape);}
- group="units";for(let i=-1000;i<=1000;i++){const r=i/360;check(close(r*TAU*(600400/TAU),r*600400,1e-6),"linear gain");}
+   const v=filter(f,t,dt,window,T,x*D,y*D);const c=cutoff(...v,noise);return map(c[0]*gain,c[1]*gain,ad,buffer,shape);}
+ group="units";for(let i=-1000;i<=1000;i++){const r=i/360;check(close(r*TAU*95000,i*Math.PI/180*95000,1e-6),"absolute gain");}
  group="step";let f={h:[]},v;
  for(let i=1;i<=4;i++)v=filter(f,i*5,.005,.020,T,2.5*D,0);
  v=filter(f,25,.005,.020,T,4.9*D,0);const stepDeg=v[0]/D;check(stepDeg<=4.9&&stepDeg>=2.5,"overshoot");

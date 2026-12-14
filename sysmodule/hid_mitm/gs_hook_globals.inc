@@ -136,27 +136,17 @@ void gs_load_settings(u64 now_ms) {
     gs_cfg_loaded_ms=now_ms;
     const bool first_load=gs_first_config_read;
     gs_first_config_read=false;
-    FILE *f=fopen(GS_CONFIG_PATH,"rb");
-    if(!f)return;
     GyroStickSettings input{};
-    const size_t bytes=fread(&input,1,sizeof(input),f);
-    fclose(f);
-    if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
-        // Upgrade validated v4 settings in RAM; user's sensitivities survive.
-        GyroStickSettings converted{};
-        if(!(gs_upgrade_v13_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v12_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v11_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v10_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
-             gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
-            return;
-        input=converted;
-    }
+    // Boot can recover the last valid backup; a live reload retains its
+    // in-memory last good settings instead of reverting to an older file.
+    auto read_valid=[&](const char *path){
+        FILE *f=fopen(path,"rb");if(!f)return false;
+        const size_t bytes=fread(&input,1,sizeof(input),f);
+        const bool exact=fgetc(f)==EOF&&!ferror(f);
+        fclose(f);
+        return exact&&bytes==sizeof(input)&&gs_validate_settings(&input);
+    };
+    if(!read_valid(GS_CONFIG_PATH) && !(first_load&&read_valid(GS_CONFIG_PATH ".bak")))return;
     if(input.generation!=gs_loaded_generation ||
        input.calibrate_nonce!=gs_cfg.calibrate_nonce) {
         const bool request=!first_load &&
@@ -188,7 +178,7 @@ void gs_load_settings(u64 now_ms) {
         gs_math.precision_kernel=input.target_stick!=GS_TARGET_MOUSE;
         if(preserve) {
             for(unsigned i=0;i<3;i++)gs_math.gyro_bias[i]=biases[i];
-            gs_math.calibration_state=calib_state==1?0:calib_state;
+            gs_math.calibration_state=calib_state==2?2:0;
             gs_math.yaw_reference_sign=yaw_sign;
             gs_math.yaw_reference_valid=yaw_valid;
         }

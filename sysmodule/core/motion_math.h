@@ -8,7 +8,7 @@
 #define GS_MOTION_BUFFER 64
 typedef struct {
     uint64_t timestamp_ms;
-    float wx, wy, wz;        // gyroscope, rad/s
+    float wx, wy, wz;        // rad/s for sticks; raw turns/s only in isolated mouse path
     float ax, ay, az;        // accelerometer (raw sensor units)
     bool valid;
     float linear_g[3];  // gravity-corrected acceleration captured at same timestamp
@@ -35,16 +35,12 @@ typedef struct {
     float lateral_velocity[2]; // leaky velocity gesture (m/s approximation)
     uint64_t lateral_last_sample_ms;
     bool stick_active;           // exclusive stick ownership
-    uint64_t gyro_resume_at_ms;  // stick release debounce deadline
-    uint32_t mode;               // 0=idle, 1=stick, 2=wait, 3=gyro
+    uint32_t mode;               // 0=idle, 1=stick, 3=gyro
     // Calibrate stationary gyro bias; do not mistake angular velocity for an absolute angle.
     float gyro_bias[3];
-    float calibration_sum[3];
     float yaw_reference_sign;      // stabilize signed yaw across posture changes
-    uint32_t calibration_samples;
-    uint32_t calibration_state;    // 0=not calibrated, 1=collecting, 2=ready
+    uint32_t calibration_state;    // 0=not calibrated, 2=ready (pending lives in scheduler)
     bool yaw_reference_valid;
-    uint64_t calibration_first_ms;
     float last_input_mrad;
     float last_output_radius;
     float last_pre_x,last_pre_y; // combined gyro+gesture before game AD
@@ -55,7 +51,6 @@ typedef struct {
 
 void gs_math_reset(GsMotionMath *);
 void gs_math_restart_motion(GsMotionMath *); // retains completed calibration
-void gs_math_request_calibration(GsMotionMath *);
 bool gs_math_push(GsMotionMath *,const GsMotion *);
 bool gs_math_apply(GsMotionMath *, const GyroStickSettings *,
                    uint64_t now_ms,int physical_x,int physical_y,

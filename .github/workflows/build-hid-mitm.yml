@@ -1,4 +1,4 @@
-name: Build GyroStick v0.13 precision experimental
+name: Build GyroStick v0.14 precision experimental
 
 on:
   push:
@@ -70,8 +70,8 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
-          grep -q 'GS_CONFIG_VERSION 14U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
-          grep -q 'GS_STATUS_VERSION 15U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_CONFIG_VERSION 15U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_STATUS_VERSION 16U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -q 'hid:dbg' sysmodule/hid_mitm/out/package/source/bridge.json
           grep -q 'hiddbgSetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'hiddbgUnsetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
@@ -85,13 +85,12 @@ jobs:
           grep -q 'GS_MOUSE_GAIN_MAX 400U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -q 'Левая кнопка мыши' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -Fq 'First combine gyroscope and gesture movement' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
-          grep -q 'gs_upgrade_v4_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
-          grep -q 'gs_math_request_calibration' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          ! grep -q 'gs_upgrade_v' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
+          grep -q 'gs_precision_cal.observe' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           grep -q 'orientation_mode' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
-          grep -q 'gs_upgrade_v7_settings' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.c
           grep -q 'gs_record_stick_trace' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'cursor_held' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
-          grep -q 'cross_enabled' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
+          ! grep -q 'cross_enabled' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'ProfileRenameGui' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'GyroPlot' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
 
@@ -116,7 +115,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.13-EXPERIMENTAL
+          name: GYROSTICK-v0.14-EXPERIMENTAL
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7

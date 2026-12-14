@@ -23,20 +23,6 @@ static void shape_micro(float *x,float *y,uint32_t percent,uint32_t range) {
         *x*=scale;*y*=scale;
     }
 }
-// One mapping for GS/ST. A zero input is always zero, both signs symmetric.
-static void compensate(float *x,float *y,uint32_t ad,uint32_t buffer,uint32_t shape) {
-    if(!ad)return;
-    const float mag=hypotf(*x,*y);
-    if(mag<=0.000001f)return;
-    const float floor=minf(32600.0f,(float)ad+buffer);
-    if(!shape) {
-        const float mapped=floor+(32767.0f-floor)*clamp(mag/32767.0f,0,1);
-        *x*=mapped/mag;*y*=mapped/mag;
-    } else {
-        if(fabsf(*x)>0.000001f)*x=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*x)/32767.0f,0,1),*x);
-        if(fabsf(*y)>0.000001f)*y=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*y)/32767.0f,0,1),*y);
-    }
-}
 void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
 void gs_math_restart_motion(GsMotionMath *m) {
     if(!m)return;
@@ -54,16 +40,6 @@ void gs_math_restart_motion(GsMotionMath *m) {
         m->yaw_reference_valid=yaw_valid;
     }
 }
-void gs_math_request_calibration(GsMotionMath *m) {
-    if(!m)return;
-    m->calibration_state=1;
-    gs_p_reset(&m->rate_filter);
-    m->calibration_samples=0;
-    m->calibration_first_ms=0;
-    m->calibration_sum[0]=m->calibration_sum[1]=m->calibration_sum[2]=0;
-    m->filtering=false;
-    m->smoothed_x=m->smoothed_y=0;
-}
 bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     if(!m||!v||!v->valid||(!isfinite(v->wx))||(!isfinite(v->wy))||
        !isfinite(v->wz)||!isfinite(v->ax)||!isfinite(v->ay)||!isfinite(v->az)||
@@ -73,35 +49,6 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     m->samples[m->next]=*v;
     m->next=(m->next+1)%GS_MOTION_BUFFER;
     if(m->count<GS_MOTION_BUFFER)m->count++;
-    // Explicit calibration is valid ONLY when the player holds the
-    // console completely still. Reject hand motion instead of learning
-    // an intentional aiming movement as a gyro offset.
-    if(m->calibration_state==1) {
-        const float velocity=hypotf(hypotf(v->wx,v->wy),v->wz);
-        const float accel=sqrtf(v->ax*v->ax+v->ay*v->ay+v->az*v->az);
-        const bool gravity_ok=!m->gravity_valid || m->gravity_norm<0.15f ||
-                fabsf(accel-m->gravity_norm)<m->gravity_norm*0.08f;
-        if(velocity<0.035f && gravity_ok) {
-            if(!m->calibration_samples)m->calibration_first_ms=v->timestamp_ms;
-            m->calibration_sum[0]+=v->wx;
-            m->calibration_sum[1]+=v->wy;
-            m->calibration_sum[2]+=v->wz;
-            m->calibration_samples++;
-            if(m->calibration_samples>=32 &&
-               v->timestamp_ms-m->calibration_first_ms>=250) {
-                const float inv=1.0f/(float)m->calibration_samples;
-                for(int k=0;k<3;k++)
-                    m->gyro_bias[k]=m->calibration_sum[k]*inv;
-                m->calibration_state=2;
-                m->yaw_reference_valid=false;
-                m->filtering=false;
-            }
-        } else {
-            m->calibration_samples=0;
-            m->calibration_first_ms=0;
-            m->calibration_sum[0]=m->calibration_sum[1]=m->calibration_sum[2]=0;
-        }
-    }
     // Integrate gyro orientation to predict how gravity rotates in sensor
     // coordinates. Then slowly correct from accelerometer; this separates
     // sideways acceleration from deliberate console tilt much better than
@@ -173,6 +120,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         if(m)gs_math_reset(m);
         return false;
     }
+    // Stick targets always use the normalized precision core; mouse isolated.
+    m->precision_kernel=config->target_stick!=GS_TARGET_MOUSE;
     const float physical_mag=hypotf((float)px,(float)py);
     m->last_output_radius=physical_mag;
     m->last_input_mrad=0;
@@ -180,26 +129,11 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     const float engage=(float)config->stick_gate;
     const float release=engage*0.60f; // hysteresis prevents jitter at the border
 
-    if(physical_mag>=engage) {
-        m->stick_active=true;
-        m->gyro_resume_at_ms=0;
-    }
+    if(physical_mag>=engage)m->stick_active=true;
     if(m->stick_active) {
-        bool released=false;
         if(physical_mag>release) {
-            m->gyro_resume_at_ms=0;
-        } else if(config->stick_release_ms==0) {
-            released=true; // immediate gyro takeover by default
-        } else {
-            if(!m->gyro_resume_at_ms)
-                m->gyro_resume_at_ms=now;
-            if(now>=m->gyro_resume_at_ms &&
-               now-m->gyro_resume_at_ms>=config->stick_release_ms)
-                released=true;
-        }
-        if(!released) {
             // Only the original stick operates. Gyro is not calculated or mixed.
-            m->mode=physical_mag>release?1U:2U;
+            m->mode=1;
             if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
             m->precision_accel=0;
             m->filtering=false;
@@ -217,27 +151,22 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             const uint32_t ad=config->st_sync?config->anti_deadzone:config->st_anti_deadzone;
             const uint32_t shape=config->st_sync?config->deadzone_shape:config->st_shape;
             if(ad || config->st_micro_pct!=100) {
-                // At the engage threshold start at the common floor, not
-                // at the full physical offset. Hysteresis retains minimum
-                // output until release; the optional release pause is neutral.
+                // At engage start at the common floor. Hysteresis retains
+                // minimum output until release, without any time delay.
                 const float mag=hypotf((float)px,(float)py);
                 const float t=mag>release?maxf(1.0f/32767.0f,
                     clamp((mag-engage)/(32767.0f-engage),0,1)):0;
                 const float scale=mag>0.000001f?t*32767.0f/mag:0;
                 sx*=scale;sy*=scale;
                 shape_micro(&sx,&sy,config->st_micro_pct,20);
-                if(m->precision_kernel)gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
-                else compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
+                gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
             }
-            // Release wait is neutral even with uncompensated ST.
-            if(m->precision_kernel && m->mode==2)sx=sy=0;
             m->last_pre_x=sx;m->last_pre_y=sy;
             *ox=clamp_stick(sx);*oy=clamp_stick(sy);
             m->last_output_radius=hypotf((float)*ox,(float)*oy);
             return true; // physical stick speed works without any gyro stream
         }
         m->stick_active=false;
-        m->gyro_resume_at_ms=0;
         m->filtering=false; // no stale velocity / EMA tail from before stick use
         m->last_calc_ms=0;
         m->previous_sample_ms=0;
@@ -245,14 +174,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
         m->lateral_velocity[0]=m->lateral_velocity[1]=0;
         m->lateral_last_sample_ms=0;
-    }
-    // Calibration is a stationary gyro-bias measurement, not a home-position
-    // angle: angular velocity has no absolute reference to re-center.
-    if(m->calibration_state==1) {
-        m->mode=3;
-        m->last_output_radius=0;
-        *ox=*oy=0;
-        return true;
     }
     // After the stick is released, only gyroscope commands the output.
     // Tiny stick noise below takeover threshold is intentionally ignored.
@@ -269,28 +190,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->lateral_last_sample_ms=0;
         return false; // no gyro: keep native physical input as fail-safe
     }
-    const uint64_t target=now>=config->delay_ms?now-config->delay_ms:0;
-    const GsMotion *sample=NULL;
-    for(unsigned n=0;n<m->count;n++) {
-        unsigned idx=(m->next+GS_MOTION_BUFFER-1-n)%GS_MOTION_BUFFER;
-        const GsMotion *candidate=&m->samples[idx];
-        if(candidate->timestamp_ms<=target) {
-            sample=candidate;
-            break;
-        }
-    }
-    if(!sample || target-sample->timestamp_ms>freshness_ms) {
-        m->mode=0;
-        if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
-        m->precision_accel=0;
-        m->filtering=false;
-        m->smoothed_x=m->smoothed_y=0;
-        m->lateral_filtered=m->lateral_filtered_y=0;
-        m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
-        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-        m->lateral_last_sample_ms=0;
-        return false;
-    }
+    // No artificial input delay: newest accepted report.
+    const GsMotion *sample=&m->samples[(m->next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER];
     // Gyro rates in rad/s. Accelerometer is measured but not integrated
     // into cursor movement: linear acceleration integration would drift.
     // Preserve very slow rotation. A tiny input should be rejected by ONE
@@ -323,18 +224,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     float x=horizontal*(config->invert_x?-1.0f:1.0f);
     float y=wx*(config->invert_y?-1.0f:1.0f);
-    if(config->cross_enabled) {
-        // Independent linear cross-axis compensation. Always use originals
-        // for BOTH corrections (no order-dependent feedback), and never
-        // apply the correction to accelerator/gesture inputs.
-        // User calibration: sweep strictly X, adjust X->Y until Y stays
-        // near zero; then repeat strictly Y for Y->X.
-        const float x0=x,y0=y;
-        const float xy=((int)config->cross_x_to_y-100)/100.0f;
-        const float yx=((int)config->cross_y_to_x-100)/100.0f;
-        x=x0-yx*y0;
-        y=y0-xy*x0;
-    }
     if(m->precision_kernel && config->target_stick!=GS_TARGET_MOUSE) {
         // Filter actual angular velocity once per sensor report, before
         // applying the noise threshold, gain or game response.
@@ -349,37 +238,26 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         gs_p_cutoff(&x,&y,dead,dead*2.0f);
         if(sample->timestamp_ms!=m->previous_sample_ms) {
             m->precision_accel=m->previous_sample_ms && dt>0 && dt<=0.05f?
-                gs_p_clamp(hypotf(x-m->previous_x,y-m->previous_y)/(dt*12.0f*GS_TAU),0,1):0;
+                gs_p_clamp(hypotf(x-m->previous_x,y-m->previous_y)/(dt*4320.0f*GS_RAD_PER_DEG),0,1):0;
             m->previous_x=x;m->previous_y=y;m->previous_sample_ms=sample->timestamp_ms;
         }
-        // Temporary runtime conversion of the old gain scale only.
-        // Keep settings.bin/profile fields unchanged; full migration later.
-        float gx=config->sense_x/GS_TAU,gy=config->sense_y/GS_TAU;
-        if(config->slow_gain) {
-            const float transition=config->slow_transition_deg*GS_RAD_PER_DEG;
-            const float q=gs_p_clamp((mag-dead)/fmaxf(1e-6f,transition-dead),0,1);
-            const float blend=q*q*(3-2*q);
-            const float sx=fminf(gx,(float)config->slow_gain),sy=fminf(gy,(float)config->slow_gain);
-            gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
-        }
-        // The historical speed curve used raw turns/s. Keep those breakpoints
-        // for now rather than silently multiplying acceleration by 2*pi.
-        const float fast=gs_p_clamp((mag/GS_TAU-0.10f)/0.75f,0,1.5f);
+        const float gx=(float)config->sense_x,gy=(float)config->sense_y;
+        // Explicit physical breakpoints: zero boost is the linear default.
+        const float fast=gs_p_clamp((mag-36.0f*GS_RAD_PER_DEG)/(270.0f*GS_RAD_PER_DEG),0,1.5f);
         const float boost=(1+config->accel_boost/100.0f*m->precision_accel)*
                           (1+config->gyro_speed_curve_pct/100.0f*fast);
         m->smoothed_x=x*gx*boost;m->smoothed_y=y*gy*boost;
         m->filtering=true;m->last_calc_ms=now;
     } else {
         const float mag=hypotf(x,y);
-        m->last_input_mrad=mag*1000.0f;
+        // Isolated mouse compatibility path: rates are raw turns/s.
+        m->last_input_mrad=mag*GS_TAU*1000.0f;
         const float dead=(float)config->deadzone_mrad/1000.0f;
         // Sensor threshold in rad/s. The output game threshold is separate.
         if(mag<=dead || mag<=0.000001f) {
             x=y=0;
         } else {
-            // Fixed noise treatment, independent of sensitivity settings.
-            // Preserve the mouse rate path; stick precision starts at zero.
-            const float scale=(mag-(config->target_stick==GS_TARGET_MOUSE?0.5f*dead:dead))/mag;
+            const float scale=(mag-0.5f*dead)/mag; // unchanged mouse response
             x*=scale;
             y*=scale;
         }
@@ -399,16 +277,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         const float angular_speed=hypotf(horizontal,wx);
         const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
         boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
-        // Blend actual angular-rate gains before output compensation.
-        // Transition is measured in degrees/s, not % of stick output.
-        float gx=(float)config->sense_x,gy=(float)config->sense_y;
-        if(config->target_stick!=GS_TARGET_MOUSE && config->slow_gain) {
-            const float transition=(float)config->slow_transition_deg*0.01745329252f;
-            const float q=clamp((mag-dead)/maxf(0.000001f,transition-dead),0.0f,1.0f);
-            const float blend=q*q*(3.0f-2.0f*q);
-            const float sx=minf(gx,(float)config->slow_gain),sy=minf(gy,(float)config->slow_gain);
-            gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
-        }
+        const float gx=(float)config->sense_x,gy=(float)config->sense_y;
         const float vx=x*gx*boost;
         const float vy=y*gy*boost;
         const float speed=hypotf(x,y);
@@ -538,7 +407,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     m->last_pre_x=output_x;
     m->last_pre_y=output_y;
     if(m->precision_kernel)gs_p_compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
-    else compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
     // Gyro/gesture mode is exclusive. Never mix with physical stick.
     *ox=clamp_stick(output_x);
     *oy=clamp_stick(output_y);
