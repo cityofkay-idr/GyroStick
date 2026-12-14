@@ -813,7 +813,7 @@ namespace GamepadMotionHelpers
 				/*if (TimeSteadyStillness == 0.f)
 				{
 					printf("Still!\n");
-				}/**/
+				}*/
 
 				TimeSteadyStillness = std::min(TimeSteadyStillness + deltaTime, stillnessCalibrationEaseInTime);
 				const float calibrationEaseIn = stillnessCalibrationEaseInTime <= 0.f ? 1.f : TimeSteadyStillness / stillnessCalibrationEaseInTime;
@@ -976,7 +976,7 @@ namespace GamepadMotionHelpers
 			/*if (TimeSteadySensorFusion > 0.f)
 			{
 				printf("Shaken!\n");
-			}/**/
+			}*/
 			TimeSteadySensorFusion = 0.f;
 			//printf("No calibration due to acceleration of %.4f\n", gyroAccelerationMag);
 		}
@@ -985,7 +985,7 @@ namespace GamepadMotionHelpers
 			/*if (TimeSteadySensorFusion == 0.f)
 			{
 				printf("Steady!\n");
-			}/**/
+			}*/
 
 			TimeSteadySensorFusion = std::min(TimeSteadySensorFusion + deltaTime, sensorFusionCalibrationEaseInTime);
 			const float calibrationEaseIn = sensorFusionCalibrationEaseInTime <= 0.f ? 1.f : TimeSteadySensorFusion / sensorFusionCalibrationEaseInTime;
@@ -1168,6 +1168,7 @@ inline void GamepadMotion::GetPlayerSpaceGyro(float& x, float& y, const float ya
 
 inline void GamepadMotion::CalculatePlayerSpaceGyro(float& x, float& y, const float gyroX, const float gyroY, const float gyroZ, const float gravX, const float gravY, const float gravZ, const float yawRelaxFactor)
 {
+	(void)gravX; // Player-space projection intentionally uses Y/Z gravity only.
 	// take gravity into account without taking on any error from gravity. Explained in depth at http://gyrowiki.jibbsmart.com/blog:player-space-gyro-and-alternatives-explained#toc7
 	const float worldYaw = -(gravY * gyroY + gravZ * gyroZ);
 	const float worldYawSign = worldYaw < 0.f ? -1.f : 1.f;
