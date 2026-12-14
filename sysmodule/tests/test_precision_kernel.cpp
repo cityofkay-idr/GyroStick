@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 int main() {
     assert(std::abs(.25f*GS_TAU-1.57079632679f)<1e-6f);
     GsRateFilter f{};
@@ -46,5 +47,41 @@ int main() {
         assert(!calibration.observe(t,.005f,.2f,0,0,0,0,1,prior,false,true,bias));
     for(uint64_t t=12005;t<=18000;t+=5)
         assert(!calibration.observe(t,.005f,.002f,0,0,0,0,1,prior,false,false,bias));
+    // 200 ms window must retain 400 half-millisecond samples.
+    gs_p_reset(&f);
+    for(uint64_t id=1;id<=400;id++) {
+        x=id<=200?.01f:.03f;y=0;
+        gs_p_filter_report(&f,(id+1)/2,id,.0005f,.2f,.08726646f,&x,&y);
+    }
+    assert(f.count==400&&std::abs(x-.02f)<1e-5f);
+    x=.04f;y=.04f;gs_p_filter_report(&f,200,400,.0005f,.2f,.08726646f,&x,&y);
+    assert(f.count==400&&std::abs(x-.02f)<1e-5f&&y==0);
+    // Adaptive correction cannot change the component along gravity.
+    const float proposed[3]={.04f,.02f,-.01f};
+    const float old[3]={.001f,-.002f,.003f};
+    const float g=1/std::sqrt(3.0f);
+    gs_precision_bias_candidate(proposed,old,g,g,g,false,bias);
+    assert(std::abs((bias[0]-old[0]+bias[1]-old[1]+bias[2]-old[2])*g)<1e-6f);
+    gs_precision_bias_candidate(proposed,old,g,g,g,true,bias);
+    for(unsigned i=0;i<3;i++)assert(bias[i]==proposed[i]);
+    for(float deg:{.05f,.1f,.35f,.5f,1.f,2.f}) {
+        const float yaw=deg*GS_RAD_PER_DEG;
+        const float candidate[3]={0,0,yaw};
+        gs_precision_bias_candidate(candidate,prior,0,0,1,false,bias);
+        assert(std::abs(bias[2])<1e-7f);
+    }
+    GsPrecisionRequest request;
+    request.start(100,false);assert(!request.manual&&!request.expired(10099)&&request.expired(10100));
+    assert(request.initial(true,false)&&!request.initial(true,true)&&!request.initial(false,false));
+    request.start(20000,true);assert(request.manual&&!request.expired(20001));
+    // Full library integration: sustained yaw can be "still", but adaptive
+    // acceptance may not subtract that unobservable component.
+    calibration.reset();accepted=false;
+    for(uint64_t t=5;t<=6000;t+=5) {
+        if(calibration.observe(t,.005f,0,0,.5f*GS_RAD_PER_DEG,0,0,1,prior,false,true,bias,false,t)){
+            accepted=true;break;
+        }
+    }
+    assert(accepted&&std::abs(bias[2])<1e-7f);
     std::puts("PASS precision filter, unit conversion, compensation and guarded calibration");
 }
