@@ -44,6 +44,8 @@ u64 gs_precision_seq=0,gs_precision_ns=0,gs_precision_wall=0;
 u64 gs_precision_report_id=0;
 u32 gs_precision_source=0;
 bool gs_precision_seen=false;
+bool gs_precision_restart_candidate=false;
+u64 gs_precision_candidate_seq=0,gs_precision_candidate_ns=0;
 bool gs_cal_request=false,gs_prev_active=false;
 u32 gs_cal_source=0;
 size_t gs_cal_pad=GS_NO_PAD_RING;
@@ -84,6 +86,8 @@ bool gs_publish_mouse(u64 now) {
 
 void gs_reset_precision_clock() {
     gs_precision_seen=false;gs_precision_source=0;
+    gs_precision_restart_candidate=false;
+    gs_precision_candidate_seq=gs_precision_candidate_ns=0;
     gs_precision_seq=gs_precision_ns=gs_precision_wall=0;
     gs_precision_cal.reset();
 }
@@ -94,16 +98,37 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
        !std::isfinite(sample.ax)||!std::isfinite(sample.ay)||!std::isfinite(sample.az)||
        fabsf(sample.wx)>40||fabsf(sample.wy)>40||fabsf(sample.wz)>40)return false;
     const bool same=gs_precision_seen && gs_precision_source==source;
-    if(same && seq==gs_precision_seq)return false;
-    const bool restart=!same || seq<gs_precision_seq ||
-                       (stamp_ns && gs_precision_ns && stamp_ns<=gs_precision_ns);
+    if(same && seq==gs_precision_seq && stamp_ns==gs_precision_ns)return false;
+    const bool regressed=same && (seq<=gs_precision_seq ||
+        (stamp_ns && gs_precision_ns && stamp_ns<=gs_precision_ns));
+    bool restart=!same;
+    if(regressed) {
+        // Follow the pinned upstream restart principle: a stale gap and
+        // two advancing reports are required before replacing the baseline.
+        if(now<gs_precision_wall || now-gs_precision_wall<=50)return false;
+        const bool advancing=gs_precision_restart_candidate &&
+            seq>gs_precision_candidate_seq &&
+            (!stamp_ns || stamp_ns>gs_precision_candidate_ns);
+        if(!advancing) {
+            if(!gs_precision_restart_candidate || seq!=gs_precision_candidate_seq ||
+               stamp_ns!=gs_precision_candidate_ns) {
+                gs_precision_restart_candidate=true;
+                gs_precision_candidate_seq=seq;gs_precision_candidate_ns=stamp_ns;
+            }
+            return false;
+        }
+        restart=true;
+    }
+    gs_precision_restart_candidate=false;
     const bool long_gap=same && !restart && (now<gs_precision_wall || now-gs_precision_wall>50 ||
         (stamp_ns && gs_precision_ns && stamp_ns-gs_precision_ns>50000000ULL));
     const bool missed=same && !restart && seq-gs_precision_seq>1;
     if(restart) {
-        gs_math_reset(&gs_math);
+        // A confirmed clock restart on the same physical stream is not
+        // a new sensor. Keep its accepted bias; a source switch is different.
+        if(same)gs_math_restart_motion(&gs_math);
+        else {gs_math_reset(&gs_math);gs_auto.cancel();gs_prev_active=false;}
         gs_precision_cal.reset();
-        gs_auto.cancel();gs_prev_active=false;
     } else if(long_gap) {
         // Restart motion history, not the accepted bias.
         gs_math_restart_motion(&gs_math);
@@ -117,7 +142,7 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
     // Do not fill lost samples with repeated values. Keep wall clock only for
     // freshness checks and a bounded fallback when hardware interval is absent.
     float dt=0;
-    if(!restart && stamp_ns && gs_precision_ns && stamp_ns>gs_precision_ns)
+    if(!restart && !long_gap && stamp_ns && gs_precision_ns && stamp_ns>gs_precision_ns)
         dt=float(stamp_ns-gs_precision_ns)*1e-9f;
     else if(interval_ns)dt=float(interval_ns)*1e-9f;
     if(!std::isfinite(dt)||dt<=0||dt>0.05f) {
