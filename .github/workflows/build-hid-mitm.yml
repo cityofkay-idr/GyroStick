@@ -2,7 +2,7 @@ name: Build GyroStick v0.14 precision experimental
 
 on:
   push:
-    branches: [main, dev/translation-xy-profiles]
+    branches: [main, dev/translation-xy-profiles, draft/v013-mouse-clutch-precision]
     paths:
       - "sysmodule/hid_mitm/**"
       - "sysmodule/core/**"
@@ -112,6 +112,11 @@ jobs:
           grep -Fq 'mkdir("sdmc:/config/gyrostick",0777)' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'transform_state' sysmodule/hid_mitm/out/package/source/source/ring.cpp
           grep -q 'GNU GENERAL PUBLIC LICENSE' sysmodule/hid_mitm/out/package/LICENSE
+      - name: Record build provenance and binary checksums
+        run: |
+          cd sysmodule/hid_mitm/out/package
+          printf '\nGit revision: %s\n' "$GITHUB_SHA" >> BUILD-INFO.txt
+          sha256sum atmosphere/contents/4200000047595354/exefs.nsp switch/.overlays/GyroStick.ovl > SHA256SUMS.txt
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
