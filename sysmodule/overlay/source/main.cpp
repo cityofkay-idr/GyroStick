@@ -20,13 +20,20 @@ bool have_status=false;
 std::atomic<bool> overlay_visible{false},test_page_active{false};
 u64 diag_local_buttons=0;
 
-bool read_valid_cfg(const char *path,GyroStickSettings &value) {
+bool read_valid_cfg(const char *path,GyroStickSettings &value,bool *replaceable=nullptr) {
+    if(replaceable)*replaceable=false;
     FILE *f=fopen(path,"rb");
-    if(!f)return false;
+    if(!f) {
+        if(replaceable)*replaceable=errno==ENOENT;
+        return false;
+    }
     GyroStickSettings temp{};
     const size_t bytes=fread(&temp,1,sizeof(temp),f);
-    const bool exact=fgetc(f)==EOF && !ferror(f);
-    fclose(f);
+    const bool exact=fgetc(f)==EOF;
+    const bool read_ok=!ferror(f);
+    const bool close_ok=fclose(f)==0;
+    if(!read_ok || !close_ok)return false;
+    if(replaceable)*replaceable=true;
     if(!exact || bytes!=sizeof(temp) || !gs_validate_settings(&temp))return false;
     value=temp;
     return true;
@@ -60,14 +67,15 @@ bool save_cfg() {
     // rejects a partial/invalid configuration and the module uses last good.
     const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
     GyroStickSettings previous{};
-    const bool primary_valid=read_valid_cfg(GS_CONFIG_PATH,previous);
+    bool replaceable=false;
+    const bool primary_valid=read_valid_cfg(GS_CONFIG_PATH,previous,&replaceable);
+    if(!replaceable){remove(tmp);return false;} 
     if(primary_valid) {
         if(remove(backup.c_str())!=0 && errno!=ENOENT){remove(tmp);return false;}
         if(rename(GS_CONFIG_PATH,backup.c_str())!=0){remove(tmp);return false;}
     } else {
         // An invalid primary must never replace the last valid backup.
-        // A read error also takes this route: preserve the backup, and fail
-        // rather than overwrite the primary if removing it is not possible.
+        // A primary with an I/O error is rejected above, not deleted.
         if(remove(GS_CONFIG_PATH)!=0 && errno!=ENOENT){remove(tmp);return false;}
     }
     if(rename(tmp,GS_CONFIG_PATH)!=0){
