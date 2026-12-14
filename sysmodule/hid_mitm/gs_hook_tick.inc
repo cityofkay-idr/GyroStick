@@ -71,25 +71,29 @@ void HidSharedMemoryEntry::Tick() {
     const HidNpadInternalState *npad=nullptr;
     const HidNpadSixAxisSensorLifo *motion_ring=nullptr;
     HidSixAxisSensorHandle handle{};
-    if(hand.style_set&HidNpadStyleTag_NpadHandheld) {
+    if((gs_cfg.target_stick==GS_TARGET_MOUSE && (hand.style_set&HidNpadStyleTag_NpadHandheld)) ||
+       (gs_cfg.target_stick!=GS_TARGET_MOUSE && gs_target_offset==base+8*stride+offsetof(HidNpadInternalState,handheld_lifo))) {
         npad=&hand;
         motion_ring=&hand.handheld_six_axis_sensor_lifo;
         handle.npad_style_index=4;
         handle.player_number=HidNpadIdType_Handheld;
         handle.device_idx=2;
-    } else if(player.style_set&HidNpadStyleTag_NpadJoyDual) {
+    } else if((gs_cfg.target_stick==GS_TARGET_MOUSE && (player.style_set&HidNpadStyleTag_NpadJoyDual)) ||
+       (gs_cfg.target_stick!=GS_TARGET_MOUSE && gs_target_offset==base+offsetof(HidNpadInternalState,joy_dual_lifo))) {
         npad=&player;
         motion_ring=&player.joy_dual_right_six_axis_sensor_lifo;
         handle.npad_style_index=5;
         handle.player_number=HidNpadIdType_No1;
         handle.device_idx=1;
-    } else if(player.style_set&HidNpadStyleTag_NpadJoyRight) {
+    } else if((gs_cfg.target_stick==GS_TARGET_MOUSE && (player.style_set&HidNpadStyleTag_NpadJoyRight)) ||
+       (gs_cfg.target_stick!=GS_TARGET_MOUSE && gs_target_offset==base+offsetof(HidNpadInternalState,joy_right_lifo))) {
         npad=&player;
         motion_ring=&player.joy_right_six_axis_sensor_lifo;
         handle.npad_style_index=7;
         handle.player_number=HidNpadIdType_No1;
         handle.device_idx=1;
-    } else if(player.style_set&HidNpadStyleTag_NpadFullKey) {
+    } else if((gs_cfg.target_stick==GS_TARGET_MOUSE && (player.style_set&HidNpadStyleTag_NpadFullKey)) ||
+       (gs_cfg.target_stick!=GS_TARGET_MOUSE && gs_target_offset==base+offsetof(HidNpadInternalState,full_key_lifo))) {
         npad=&player;
         motion_ring=&player.full_key_six_axis_sensor_lifo;
         handle.npad_style_index=3;
@@ -121,7 +125,8 @@ void HidSharedMemoryEntry::Tick() {
     }
     if(gs_active && gs_cfg.source!=2 && motion_ring) {
         HidSixAxisSensorState motion{};
-        if(read_latest(*motion_ring,motion)) {
+        if(read_latest(*motion_ring,motion) &&
+           (gs_cfg.target_stick==GS_TARGET_MOUSE || (motion.attributes&HidSixAxisSensorAttribute_IsConnected))) {
             if(motion.sampling_number != native_last_sample_) {
                 native_last_sample_=motion.sampling_number;
                 if(gs_cfg.target_stick==GS_TARGET_MOUSE)native_last_ms_=now;
@@ -270,7 +275,10 @@ void HidSharedMemoryEntry::Tick() {
                           adjusted_x,adjusted_y);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
-    gs_patch_enabled=gs_test_active||(fresh&&(gs_delta_x || gs_delta_y));
+    gs_absolute_x=adjusted_x;gs_absolute_y=adjusted_y;
+    // Zero is a valid exclusive gyro command. Do not skip an absolute
+    // override just because the snapshot happened to equal the target.
+    gs_patch_enabled=gs_test_active||(fresh&&(gs_math.precision_kernel || gs_delta_x || gs_delta_y));
     // Keep last sensor identity across brief gaps. Resetting to zero
     // on each stale frame discarded gyro calibration at the next sample.
     // The separate 'fresh' bit tells Tesla whether output is currently live.

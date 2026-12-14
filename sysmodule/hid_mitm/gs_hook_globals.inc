@@ -10,6 +10,7 @@ size_t gs_target_offset=GS_NO_PAD_RING;
 size_t gs_hotkey_offset=GS_NO_PAD_RING;
 bool gs_patch_enabled=false;
 s32 gs_delta_x=0, gs_delta_y=0;
+s32 gs_absolute_x=0,gs_absolute_y=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
@@ -94,14 +95,19 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
     if(same && seq==gs_precision_seq)return false;
     const bool restart=!same || seq<gs_precision_seq ||
                        (stamp_ns && gs_precision_ns && stamp_ns<=gs_precision_ns);
-    const bool gap=same && !restart && (seq-gs_precision_seq>1 || now<gs_precision_wall || now-gs_precision_wall>50);
+    const bool long_gap=same && !restart && (now<gs_precision_wall || now-gs_precision_wall>50 ||
+        (stamp_ns && gs_precision_ns && stamp_ns-gs_precision_ns>50000000ULL));
+    const bool missed=same && !restart && seq-gs_precision_seq>1;
     if(restart) {
         gs_math_reset(&gs_math);
         gs_precision_cal.reset();
         gs_auto.cancel();gs_prev_active=false;
-    } else if(gap) {
-        gs_p_reset(&gs_math.rate_filter);
-        gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
+    } else if(long_gap) {
+        // Restart motion history, not the accepted bias.
+        gs_math_restart_motion(&gs_math);
+        gs_precision_cal.reset();
+    } else if(missed) {
+        // A short missed report breaks the stillness proof, not the rate filter.
         gs_precision_cal.reset();
     }
     gs_math.precision_kernel=true;
@@ -113,7 +119,7 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
         dt=float(stamp_ns-gs_precision_ns)*1e-9f;
     else if(interval_ns)dt=float(interval_ns)*1e-9f;
     if(!std::isfinite(dt)||dt<=0||dt>0.05f) {
-        if(!restart && !gap && now>gs_precision_wall && now-gs_precision_wall<=50)
+        if(!restart && !long_gap && now>gs_precision_wall && now-gs_precision_wall<=50)
             dt=float(now-gs_precision_wall)*0.001f;
         else dt=0.005f;
     }
@@ -273,5 +279,9 @@ void gs_patch_state(void *state,void *) {
         stick.x=static_cast<s32>(gs_test.value);stick.y=0;
         // Navigation of the test overlay must not operate the game; ZL remains native.
         pad->buttons &= ~(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A|HidNpadButton_B);
+    } else if(gs_math.precision_kernel) {
+        // Apply the exact requested value to each newly published native
+        // record, independent of a changed physical stick after snapshot.
+        gs_apply_stick_absolute(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_absolute_x,gs_absolute_y);
     } else gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }

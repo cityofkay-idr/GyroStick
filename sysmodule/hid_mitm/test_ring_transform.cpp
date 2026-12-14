@@ -27,6 +27,12 @@ static void patch(void *ptr,void *ctx) {
     gs_apply_stick_delta(state,p.left,p.x,p.y);
 }
 
+static void patch_absolute(void *ptr,void *ctx) {
+    auto &state=*static_cast<Pad *>(ptr);
+    const auto &p=*static_cast<Patch *>(ctx);
+    gs_apply_stick_absolute(state,p.left,p.x,p.y);
+}
+
 struct Mouse {
     uint64_t sampling_number;
     int32_t x,y,delta_x,delta_y,wheel_delta_x,wheel_delta_y;
@@ -219,8 +225,28 @@ int main() {
     assert(gs_selected_stick(expected,false).x==100);
     assert(gs_selected_stick(expected,true).x==32767);
 
+    // Absolute ownership: physical axes may change after the calculation
+    // snapshot. A zero command is also an override, not a no-op.
+    offset={false,0,0};
+    real.header.tail=0;
+    real.storage[0].guard=10;
+    real.storage[0].state={5,0x55AA,{123,456},{-900,800},1,0};
+    const Ring before_absolute=real;
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),
+            nullptr,nullptr,&result,patch_absolute,&offset));
+    expected=real.storage[0].state;
+    expected.analog_stick_r={0,0};
+    assert(std::memcmp(&fake.storage[fake.header.tail].state,&expected,sizeof(Pad))==0);
+    assert(std::memcmp(&real,&before_absolute,sizeof(real))==0);
+    // An existing record remains immutable even after a new command.
+    const Ring old_absolute=fake;
+    offset={false,12000,-42};
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),
+            nullptr,nullptr,&result,patch_absolute,&offset));
+    assert(std::memcmp(&old_absolute,&fake,sizeof(fake))==0);
+
     // Invalid/in-progress native writer guard never becomes an injected sample.
-    real.storage[3].guard=9;
+    real.storage[0].guard=11;
     const Ring before_invalid=fake;
     assert(!gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch)));
     assert(std::memcmp(&fake,&before_invalid,sizeof(fake))==0);

@@ -1,0 +1,109 @@
+/* Host-only integration regression for the actual C core, not a mock.
+ * Run only when compilation has been approved. */
+#include "../core/motion_math.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static GyroStickSettings config(void) {
+    GyroStickSettings c=gs_default_settings();
+    c.sense_x=c.sense_y=100000;
+    c.smoothing_ms=20;c.deadzone_mrad=0;
+    c.anti_deadzone=c.anti_deadzone_buffer=0;
+    c.cursor_anti_deadzone=0;c.cursor_slow_gain=c.slow_gain=0;
+    c.cursor_gain_x_pct=c.cursor_gain_y_pct=50;
+    c.gyro_speed_curve_pct=c.cursor_fast_pct=c.accel_boost=0;
+    c.invert_x=c.invert_y=c.orientation_mode=0;
+    c.lateral_on=c.lateral_y_on=c.cross_enabled=c.delay_ms=0;
+    c.stick_gain_pct=100;c.cursor_stick_gain_pct=150;
+    c.st_sync=0;c.st_anti_deadzone=0;c.st_micro_pct=100;
+    c.cursor_st_anti_deadzone=0;c.cursor_st_micro_pct=100;
+    c.stick_release_ms=0;c.cursor_enabled=1;
+    gs_seal_settings(&c);assert(gs_validate_settings(&c));
+    return c;
+}
+static void init(GsMotionMath *m) {
+    gs_math_reset(m);m->precision_kernel=true;
+}
+static void feed(GsMotionMath *m,uint64_t t,float x,float y,float dt) {
+    GsMotion v={.timestamp_ms=t,.wy=x*GS_RAD_PER_DEG,
+        .wx=y*GS_RAD_PER_DEG,.az=1,.valid=true,.sensor_dt_s=dt};
+    assert(gs_math_push(m,&v));
+}
+static void apply(GsMotionMath *m,const GyroStickSettings *c,uint64_t t,int px,int py,int *x,int *y) {
+    assert(gs_math_apply(m,c,t,px,py,x,y));
+    assert(*x>=-32767&&*x<=32767&&*y>=-32767&&*y<=32767);
+}
+int main(void) {
+    GyroStickSettings c=config(),extra;
+    GsMotionMath m,other;
+    int x,y,u,v;
+    init(&m);init(&other);
+    /* Filter step: 2.5 -> 4.9 deg/s must not generate >4.9. */
+    for(uint64_t t=5;t<=20;t+=5) {
+        feed(&m,t,2.5f,0,.005f);apply(&m,&c,t,0,0,&x,&y);
+    }
+    feed(&m,25,4.9f,0,.005f);apply(&m,&c,25,0,0,&x,&y);
+    assert(m.rate_filter.x<=4.9f*GS_RAD_PER_DEG+1e-6f);
+    assert(m.rate_filter.x>=2.5f*GS_RAD_PER_DEG-1e-6f);
+    /* Repeated calls consume no new history and cannot alter command. */
+    const int first=x;const unsigned count=m.rate_filter.count;
+    for(uint64_t t=25;t<30;t++) {
+        apply(&m,&c,t,0,0,&x,&y);assert(x==first&&y==0&&m.rate_filter.count==count);
+    }
+    feed(&m,30,-4.9f,0,.005f);apply(&m,&c,30,0,0,&x,&y);assert(x<0&&y==0);
+    for(uint64_t t=35;t<=50;t+=5) {
+        feed(&m,t,0,0,.005f);apply(&m,&c,t,0,0,&x,&y);
+    }
+    assert(x==0&&y==0);
+    /* Noise, exact zero, and useful rate above corrected physical threshold. */
+    c.deadzone_mrad=15;gs_seal_settings(&c);init(&m);
+    for(uint64_t t=5;t<=100;t+=5) {
+        feed(&m,t,(t/5)%2?.1f:-.1f,.05f,.005f);
+        apply(&m,&c,t,0,0,&x,&y);assert(x==0&&y==0);
+    }
+    for(uint64_t t=105;t<=150;t+=5) {
+        feed(&m,t,1.5f,0,.005f);apply(&m,&c,t,0,0,&x,&y);
+    }
+    assert(x>0&&y==0);
+    /* Ordinary and ZL use same filtered input, different gains.
+       Toggle twice on the same report; no extra filter sample. */
+    c=config();c.smoothing_ms=0;gs_seal_settings(&c);init(&m);
+    feed(&m,100,6,0,.005f);apply(&m,&c,100,0,0,&x,&y);
+    assert(abs(x-1667)<=1);
+    gs_effective_settings(&c,true,&extra);
+    apply(&m,&extra,100,0,0,&u,&v);assert(abs(2*u-x)<=2&&v==0);
+    apply(&m,&c,100,0,0,&u,&v);assert(u==x&&v==0);
+    /* Physical stick preempts gyro in both modes; release recovers without
+       adding the residual physical stick. */
+    apply(&m,&extra,100,12000,-2000,&u,&v);
+    assert(m.mode==1&&u==18000&&v==-3000);
+    apply(&m,&c,100,100,0,&u,&v);assert(m.mode==3&&u==x&&v==0);
+    c.stick_release_ms=30;gs_seal_settings(&c);
+    apply(&m,&c,100,10000,0,&u,&v);
+    apply(&m,&c,105,100,0,&u,&v);assert(m.mode==2&&u==0&&v==0);
+    feed(&m,135,6,0,.030f);apply(&m,&c,135,100,0,&u,&v);assert(m.mode==3&&u==x);
+    /* No stale command after a gap: physical input survives. */
+    assert(!gs_math_apply(&m,&c,186,11,-7,&u,&v)&&u==11&&v==-7);
+    feed(&m,190,0,0,.005f);apply(&m,&c,190,0,0,&u,&v);assert(u==0&&v==0);
+    /* No second use of the same hardware report. */
+    GsMotion duplicate={.timestamp_ms=190,.wy=1,.az=1,.valid=true};
+    assert(!gs_math_push(&m,&duplicate));
+    /* Bias removal and restart retain accepted bias, not stale motion. */
+    init(&m);m.gyro_bias[1]=.02f;m.calibration_state=2;
+    gs_math_restart_motion(&m);assert(m.precision_kernel&&m.calibration_state==2&&m.count==0);
+    GsMotion stationary={.timestamp_ms=200,.wy=.02f,.az=1,.valid=true,.sensor_dt_s=.005f};
+    assert(gs_math_push(&m,&stationary));apply(&m,&c,200,0,0,&u,&v);assert(u==0&&v==0);
+    /* Frequency of apply() is independent of the sensor report cadence. */
+    c=config();init(&m);init(&other);
+    for(uint64_t t=5;t<=200;t+=5) {
+        const float rate=(float)(t%70)*.06f;
+        feed(&m,t,rate,rate*.1f,.005f);feed(&other,t,rate,rate*.1f,.005f);
+        apply(&m,&c,t,0,0,&x,&y);
+        for(uint64_t j=t;j<t+5;j++)apply(&other,&c,j,0,0,&u,&v);
+        assert(u==x&&v==y);
+    }
+    puts("PASS actual C pipeline: filtering, stop, reversal, noise, ZL, ST, stale, bias and tick cadence");
+    return 0;
+}

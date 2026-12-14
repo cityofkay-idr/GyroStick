@@ -111,7 +111,7 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     const float magnitude=sqrtf(acc[0]*acc[0]+acc[1]*acc[1]+acc[2]*acc[2]);
     if(magnitude>0.15f && magnitude<40.0f) {
         if(!m->gravity_valid || !prev_ms ||
-           v->timestamp_ms-prev_ms>250) {
+           v->timestamp_ms-prev_ms>(m->precision_kernel?50U:250U)) {
             memcpy(m->gravity_ref,acc,sizeof(acc));
             m->gravity_norm=magnitude;
             m->gravity_valid=true;
@@ -124,9 +124,12 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
                 const float gx=m->gravity_ref[0],gy=m->gravity_ref[1],
                             gz=m->gravity_ref[2];
                 // Reference vector in the device coordinate frame: dg=-w x g.
-                m->gravity_ref[0]=gx-subdt*(v->wy*gz-v->wz*gy);
-                m->gravity_ref[1]=gy-subdt*(v->wz*gx-v->wx*gz);
-                m->gravity_ref[2]=gz-subdt*(v->wx*gy-v->wy*gx);
+                const float wx=v->wx-(m->precision_kernel?m->gyro_bias[0]:0);
+                const float wy=v->wy-(m->precision_kernel?m->gyro_bias[1]:0);
+                const float wz=v->wz-(m->precision_kernel?m->gyro_bias[2]:0);
+                m->gravity_ref[0]=gx-subdt*(wy*gz-wz*gy);
+                m->gravity_ref[1]=gy-subdt*(wz*gx-wx*gz);
+                m->gravity_ref[2]=gz-subdt*(wx*gy-wy*gx);
             }
             const float correction=clamp(delta/1.8f,0.0f,0.12f);
             for(unsigned i=0;i<3;i++)
@@ -226,6 +229,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
                 if(m->precision_kernel)gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
                 else compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
             }
+            // Release wait is neutral even with uncompensated ST.
+            if(m->precision_kernel && m->mode==2)sx=sy=0;
             m->last_pre_x=sx;m->last_pre_y=sy;
             *ox=clamp_stick(sx);*oy=clamp_stick(sy);
             m->last_output_radius=hypotf((float)*ox,(float)*oy);

@@ -27,6 +27,7 @@ static inline void gs_p_reset(GsRateFilter *f) { memset(f,0,sizeof(*f)); }
 // Adapted from JoyShockMapper GetSmoothedGyro (MIT, Julian Smart),
 // commit 980dc52c09fbdfb3378b04a8a1895ea3157c29e1.
 // Time-weighted history handles irregular reports; only new reports enter it.
+// GyroStick modification: normalized convex blend, intentional reversal guard.
 // Small movements averaged; large movements use the immediate component.
 static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float window,
                               float threshold,float *x,float *y) {
@@ -42,8 +43,12 @@ static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float win
     if(immediate>=1.0f) {
         f->head=f->count=0;
     } else {
+        // A deliberate reversal should not inherit opposite-direction history.
+        // Do not use this shortcut for sub-threshold noise.
+        if(f->valid && len>=threshold*0.5f && (*x*f->x+*y*f->y)<0)
+            f->head=f->count=0;
         GsFilterPoint *point=&f->history[f->head];
-        point->x=*x*residual;point->y=*y*residual;point->dt=dt;
+        point->x=*x;point->y=*y;point->dt=dt;
         f->head=(f->head+1)%GS_FILTER_MAX;
         if(f->count<GS_FILTER_MAX)++f->count;
         float sum_x=0,sum_y=0,total=0;
@@ -52,8 +57,13 @@ static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float win
             const float w=fminf(p->dt,window-total);
             sum_x+=p->x*w;sum_y+=p->y*w;total+=w;
         }
-        *x=*x*immediate+(total>0?sum_x/total:0);
-        *y=*y*immediate+(total>0?sum_y/total:0);
+        // Convex combination of the instantaneous and averaged vectors.
+        // Unlike storing an independently weighted residual, this cannot
+        // amplify a step above the maximum vector norm in the window.
+        if(total>0) {
+            *x=*x*immediate+residual*sum_x/total;
+            *y=*y*immediate+residual*sum_y/total;
+        }
     }
     f->stamp=stamp;f->valid=true;f->x=*x;f->y=*y;
 }

@@ -29,6 +29,9 @@ jobs:
           /tmp/gs-math-test
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer sysmodule/tests/test_precision_kernel.cpp -o /tmp/gs-precision-test
           /tmp/gs-precision-test
+          node sysmodule/tests/precision_bench.js
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer sysmodule/core/gyro_config.c sysmodule/core/motion_math.c sysmodule/tests/test_precision_pipeline.c -lm -o /tmp/gs-pipeline-test
+          /tmp/gs-pipeline-test
       - name: Fetch pinned upstream and patch for testing
         run: |
           git clone https://github.com/Pianist13r/console-gyro-bridge.git /tmp/gs-upstream
