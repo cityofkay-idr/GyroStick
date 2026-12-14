@@ -22,9 +22,9 @@ bool gs_trace_armed=false;
 bool gs_diag_cursor=false;
 GyroStickStatus gs_live{};
 GsMouseMotion gs_mouse_motion{};
-bool gs_mouse_stream=false,gs_mouse_virtual=false;
-u64 gs_mouse_mask=0,gs_mouse_native_sample=0;
-bool gs_mouse_native_seen=false,gs_mouse_native_connected=false;
+bool gs_mouse_virtual=false;
+u64 gs_mouse_mask=0;
+bool gs_mouse_native_connected=false;
 u32 gs_mouse_source=0;
 size_t gs_mouse_pad=GS_NO_PAD_RING;
 GsAutoCalibration gs_auto{};
@@ -33,6 +33,42 @@ u32 gs_cal_source=0;
 size_t gs_cal_pad=GS_NO_PAD_RING;
 u64 gs_mouse_activate_ms=0;
 bool gs_mouse_activated=false;
+bool gs_mouse_dbg_open=false,gs_mouse_published=false;
+u64 gs_mouse_retry_ms=0;
+Result gs_mouse_result=0,gs_mouse_activation_result=0;
+
+// Only the worker publishes; release when leaving mouse mode or retiring the game.
+void gs_release_mouse() {
+    gs_mouse_mask=0;gs_mouse_virtual=false;gs_mouse_motion.reset();
+    if(gs_mouse_dbg_open && gs_mouse_published) {
+        HiddbgMouseAutoPilotState released{};
+        released.x=gs_mouse_motion.x;released.y=gs_mouse_motion.y;
+        released.attributes=HidMouseAttribute_IsConnected;
+        hiddbgSetMouseAutoPilotState(&released);
+        gs_mouse_result=hiddbgUnsetMouseAutoPilotState();
+        if(R_FAILED(gs_mouse_result))return; // retry on next worker tick
+        gs_mouse_published=false;
+    }
+    if(gs_mouse_dbg_open){hiddbgExit();gs_mouse_dbg_open=false;}
+}
+bool gs_publish_mouse(u64 now) {
+    if(gs_mouse_retry_ms && now-gs_mouse_retry_ms<1000)return false;
+    if(!gs_mouse_dbg_open) {
+        gs_mouse_result=hiddbgInitialize();
+        if(R_FAILED(gs_mouse_result)){gs_mouse_retry_ms=now;return false;}
+        gs_mouse_dbg_open=true;
+    }
+    HiddbgMouseAutoPilotState state{};
+    state.x=gs_mouse_motion.x;state.y=gs_mouse_motion.y;
+    state.delta_x=gs_mouse_motion.dx;state.delta_y=gs_mouse_motion.dy;
+    state.buttons=gs_mouse_motion.right?HidMouseButton_Right:0;
+    state.attributes=HidMouseAttribute_IsConnected;
+    gs_mouse_result=hiddbgSetMouseAutoPilotState(&state);
+    if(R_FAILED(gs_mouse_result)){
+        gs_release_mouse();gs_mouse_retry_ms=now;return false;
+    }
+    gs_mouse_retry_ms=0;gs_mouse_published=true;return true;
+}
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&

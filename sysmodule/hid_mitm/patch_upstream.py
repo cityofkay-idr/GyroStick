@@ -37,6 +37,7 @@ if rest.count("0x4200000000475952") != 3:
     raise SystemExit("STOP: bridge.json: expected exactly 3 title IDs")
 p.write_text(rest.replace("0x4200000000475952", identifier))
 replace("bridge.json", '"name": "console-gyro"', '"name": "gyrostick-mitm"')
+replace("bridge.json", '    "fsp-srv",', '    "fsp-srv",\n    "hid:dbg",')
 replace("source/motion.hpp", "0x4200000000475952ULL", identifier + "ULL")
 
 # Keep SD mounted to apply Tesla overlay changes without restarting a game.
@@ -145,7 +146,8 @@ replace("source/SwitchMITMManager.h",
 replace("source/bridge.cpp",
 '''    StopSensor();
     close_memory(real_);''',
-'''    if(native_started_) {
+'''    if(gs_owner_pid==pid_)gs_release_mouse();
+    if(native_started_) {
         struct {u32 handle;u32 pad;u64 aruid;} cmd{native_handle_,0,aruid_};
         SensorCommand(67,&cmd,sizeof(cmd));
         native_started_=false;

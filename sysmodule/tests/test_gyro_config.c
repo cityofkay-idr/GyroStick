@@ -240,6 +240,7 @@ int main(void) {
   st.live_target=GS_TARGET_MOUSE;st.live_mouse_right=1;gs_seal_status(&st);
   assert(gs_validate_status(&st));
   st.live_mouse_right=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
-  st.live_mouse_right=0;st.active=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
+  st.live_mouse_right=0;st.live_mouse_activated=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
+  st.live_mouse_activated=0;st.active=2;gs_seal_status(&st);assert(!gs_validate_status(&st));
   puts("PASS config: defaults, generation, corruption, range, status");
 }

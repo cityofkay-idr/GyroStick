@@ -9,7 +9,7 @@ extern "C" {
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
 #define GS_CONFIG_VERSION 11U
 #define GS_LEGACY_V10_FIELDS 51U
-#define GS_STATUS_VERSION 11U
+#define GS_STATUS_VERSION 12U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
 #define GS_SETTINGS_FIELDS 56U
@@ -110,6 +110,7 @@ typedef struct {
     int32_t live_native_x,live_native_y,live_output_x,live_output_y;
     int32_t live_mouse_x,live_mouse_y,live_mouse_dx,live_mouse_dy;
     uint32_t live_mouse_sample,live_mouse_attributes;
+    uint32_t live_mouse_result,live_mouse_activation_result,live_mouse_activated;
     uint32_t checksum;
 } GyroStickStatus;
 

@@ -8,8 +8,10 @@ void HidSharedMemoryEntry::Tick() {
         gs_source_used=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
+        gs_release_mouse();
         gs_mouse_motion=GsMouseMotion{};
-        gs_mouse_stream=gs_mouse_virtual=gs_mouse_native_seen=gs_mouse_native_connected=false;
+        gs_mouse_virtual=gs_mouse_native_connected=false;
+        gs_mouse_retry_ms=0;gs_mouse_activation_result=0;
         gs_mouse_mask=0;gs_mouse_source=0;gs_mouse_pad=GS_NO_PAD_RING;
         gs_auto=GsAutoCalibration{};gs_prev_active=false;gs_cal_request=false;
         gs_cal_source=0;gs_cal_pad=GS_NO_PAD_RING;gs_mouse_activate_ms=0;gs_mouse_activated=false;
@@ -242,7 +244,8 @@ void HidSharedMemoryEntry::Tick() {
        (!gs_mouse_activate_ms || now-gs_mouse_activate_ms>=2000)) {
         // Explicit activation for the actual game's ARUID; retry only failure.
         gs_mouse_activate_ms=now;
-        gs_mouse_activated=R_SUCCEEDED(SensorCommand(21,&aruid_,sizeof(aruid_)));
+        gs_mouse_activation_result=SensorCommand(21,&aruid_,sizeof(aruid_));
+        gs_mouse_activated=R_SUCCEEDED(gs_mouse_activation_result);
     }
     HidMouseState native_mouse{};
     const bool read_mouse=read_latest(real->mouse.lifo,native_mouse);
@@ -253,7 +256,7 @@ void HidSharedMemoryEntry::Tick() {
     // a stale connected bit. Disable mouse mode to use a USB mouse normally.
     const bool mouse_wanted=gs_active && have_pad && gs_cfg.target_stick==GS_TARGET_MOUSE;
     const bool was_mouse_virtual=gs_mouse_virtual;
-    gs_mouse_virtual=mouse_wanted;
+    gs_mouse_virtual=false;
     gs_mouse_mask=0;
     if(mouse_wanted) {
         if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset) {
@@ -278,44 +281,26 @@ void HidSharedMemoryEntry::Tick() {
                              gs_math.count && now>=gs_math.latest_ms &&
                              now-gs_math.latest_ms<=50;
         const u64 keys[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
-        gs_mouse_mask=keys[gs_cfg.mouse_button];
-        const bool chord=(native_pad.buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
+        const u64 key=keys[gs_cfg.mouse_button];
+        constexpr u64 gs_menu=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Up;
+        constexpr u64 tesla_menu=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Up|HidNpadButton_StickR;
+        const u64 buttons=native_pad.buttons;
+        // Suppress mouse clicks while entering either menu chord, including
+        // a partial shoulder+Up chord. Pass the original controller buttons.
+        const bool chord=(buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO ||
+            (buttons&gs_menu)==gs_menu || (buttons&tesla_menu)==tesla_menu ||
+            ((buttons&HidNpadButton_Up) && (buttons&key));
         gs_mouse_motion.step(now,vx,-vy,gs_cfg.mouse_gain_pct,
-                             (native_pad.buttons&gs_mouse_mask)!=0,
+                             (buttons&key)!=0,
                              gs_cfg.mouse_toggle!=0,motion_ok&&!chord);
-        gs_mouse_stream=true;
-    } else gs_mouse_motion.reset();
-    // Skip the native mouse ring only after taking ownership, until the
-    // current game's private HID view is retired. This keeps mouse samples
-    // monotonic across virtual/native transitions.
-    mirror_view(real,false,gs_patch_enabled||gs_mouse_mask!=0,gs_mouse_stream);
-    if(gs_mouse_stream) {
-        auto *view=static_cast<HidSharedMemory *>(shmemGetAddr(&fake));
-        if(mouse_wanted) {
-            HidMouseState out{};
-            out.x=gs_mouse_motion.x;out.y=gs_mouse_motion.y;
-            out.delta_x=gs_mouse_motion.dx;out.delta_y=gs_mouse_motion.dy;
-            out.buttons=gs_mouse_motion.right?HidMouseButton_Right:0;
-            out.attributes=HidMouseAttribute_IsConnected|HidMouseAttribute_Transferable;
-            gs_mouse_append(view->mouse.lifo,out);
-        } else if(was_mouse_virtual) {
-            // Explicit release even when there is no real mouse.
-            HidMouseState out{};
-            out.x=gs_mouse_motion.x;out.y=gs_mouse_motion.y;
-            out.attributes=0;
-            gs_mouse_append(view->mouse.lifo,out);
-            gs_mouse_native_seen=false;
-        } else if(read_mouse && (!gs_mouse_native_seen || native_mouse.sampling_number!=gs_mouse_native_sample)) {
-            gs_mouse_native_sample=native_mouse.sampling_number;
-            gs_mouse_native_seen=true;
-            gs_mouse_append(view->mouse.lifo,native_mouse);
-        } else if(!read_mouse && !gs_mouse_native_seen &&
-                  !__atomic_load_n(&real->mouse.lifo.header.count,__ATOMIC_ACQUIRE)) {
-            HidMouseState out{};
-            gs_mouse_append(view->mouse.lifo,out);
-            gs_mouse_native_seen=true;
-        }
-    }
+        gs_mouse_virtual=gs_publish_mouse(now);
+        // Do not swallow the game's shoulder button until the system accepts
+        // the virtual mouse AND a usable calibrated sensor is available.
+        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord)gs_mouse_mask=key;
+    } else gs_release_mouse();
+    // The operating system now publishes mouse samples. Mirror its entire
+    // native LIFO with the original guard/sequence; never synthesize a ring.
+    mirror_view(real,false,gs_patch_enabled||gs_mouse_mask!=0,false);
     // Observe both the requested output and the actual last published mouse
     // record. No per-frame SD writes; the existing rate limiter applies.
     gs_live.live_target=gs_cfg.target_stick;
@@ -338,6 +323,9 @@ void HidSharedMemoryEntry::Tick() {
     gs_live.live_mouse_dx=published.delta_x;gs_live.live_mouse_dy=published.delta_y;
     gs_live.live_mouse_sample=static_cast<u32>(published.sampling_number);
     gs_live.live_mouse_attributes=published.attributes;
+    gs_live.live_mouse_result=gs_mouse_result;
+    gs_live.live_mouse_activation_result=gs_mouse_activation_result;
+    gs_live.live_mouse_activated=gs_mouse_activated;
     gs_last_status_counter++;
     gs_write_status(now);
 }

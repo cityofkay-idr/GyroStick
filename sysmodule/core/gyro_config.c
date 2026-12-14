@@ -241,5 +241,6 @@ bool gs_validate_status(const GyroStickStatus *s) {
         s->trace_mode<=3 && s->trace_peak_radius<=32767 &&
         s->live_target<=GS_TARGET_MOUSE && s->live_pad<=1 && s->live_sensor<=1 &&
         s->live_key_down<=1 && s->live_mouse_virtual<=1 && s->live_mouse_native<=1 && s->live_mouse_right<=1 &&
+        s->live_mouse_activated<=1 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }

@@ -224,8 +224,10 @@ public:
             line(292,std::string("ПКМ (HID): ")+(status.live_mouse_right?"ON":"OFF"));
             line(320,"HID # "+std::to_string(status.live_mouse_sample)+
                      "  attr "+std::to_string(status.live_mouse_attributes));
-            line(368,"Это данные приватного HID игры.");
-            line(396,"Они не доказывают видимость курсора.");
+            line(354,"AutoPilot: "+std::to_string(status.live_mouse_result));
+            line(382,"Activate: "+std::to_string(status.live_mouse_activation_result));
+            line(410,status.live_mouse_activated?"HID активирован":"HID не активирован");
+            line(438,"Данные системного HID мыши");
         } else {
             line(180,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
             line(208,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
@@ -376,7 +378,7 @@ public:
 
 // Separate pages: mode edits never push another copy of the root.
 namespace {
-enum class Page {Main,Profiles,Slot,GS,ST,Extra,Mouse,X,Y,System};
+enum class Page {Main,Profiles,Slot,GS,ST,Extra,Mouse,Movement,System};
 unsigned active_profile=0;
 using List=tsl::elm::List;
 using Item=tsl::elm::ListItem;
@@ -492,14 +494,15 @@ public:
             });
             hud_row=toggle(list,"Плавающее окно GS",cfg.hud_stick);
             clock_row=toggle(list,"Батарея и время",cfg.hud_clock);
-            sub(list,"Настройки GS",Page::GS);
-            sub(list,"Настройки ST",Page::ST);
+            sub(list,"Настройки GyroStick",Page::GS);
+            sub(list,"Настройки Physical Stick",Page::ST);
             extra_row=sub(list,"Доп. режим по кнопке",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
             sub(list,"Настройки мыши",Page::Mouse);
-            sub(list,"Перемещение X",Page::X);
-            sub(list,"Перемещение Y",Page::Y);
+            sub(list,"Перемещение консоли",Page::Movement);
             action(list,"Диагностика",">",[]{tsl::changeTo<GyroDiagGui>();});
             sub(list,"Системные настройки",Page::System);
+            heading(list,"ZL+ZR+↑: GyroStick");
+            heading(list,"L+R+↑+R3: Tesla");
             heading(list,"ZL+ZR+X: вкл/выкл");
             heading(list,"B: назад / игра с HUD");
             break;
@@ -567,9 +570,9 @@ public:
             heading(list,"ПКМ заменяет выбранную кнопку");
             heading(list,"Для USB-мыши выключите режим");
             break;
-        case Page::X:
-        case Page::Y: {
-            const bool y=page==Page::Y;
+        case Page::Movement: {
+            for(bool y:{false,true}) {
+            heading(list,y?"Ось Y":"Ось X");
             toggle(list,y?"Перемещение Y":"Перемещение X",y?cfg.lateral_y_on:cfg.lateral_on);
             number(list,"Чувствительность",y?cfg.lateral_gain_y:cfg.lateral_gain,0,400000,20000);
             number(list,"Мёртвая зона",y?cfg.lateral_deadzone_y_mg:cfg.lateral_deadzone_mg,0,400,20,
@@ -577,13 +580,14 @@ public:
             number(list,"Сглаживание",y?cfg.lateral_smoothing_y_ms:cfg.lateral_smoothing_ms,0,200,10,ms);
             cycle(list,"Ось датчика",y?cfg.lateral_axis_y:cfg.lateral_axis,3,axis_name);
             toggle(list,"Инверсия",y?cfg.lateral_invert_y:cfg.lateral_invert);
+            }
+            cycle(list,"Тип реакции X/Y",cfg.lateral_mode,2,gesture_string);
             break;
         }
         case Page::System:
             cycle(list,"Источник",cfg.source,3,source_string);
             cycle(list,"Ориентация приставки",cfg.orientation_mode,3,orientation_string);
             toggle(list,"Автокалибровка (5 мин)",cfg.auto_calibrate);
-            cycle(list,"Тип реакции X/Y",cfg.lateral_mode,2,gesture_string);
             toggle(list,"Частые показания HID",cfg.diagnostics_on);
             heading(list,"Калибровка при неподвижности");
             confirm(list,"Сброс: Astroneer",[this]{

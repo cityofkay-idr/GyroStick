@@ -55,7 +55,17 @@ one("            inline void startFrame() {", """            // The existing sma
             }
             private:
             inline void startFrame() {""")
-one("            bool overlayOpen = false;", "            bool overlayOpen = false;\n            bool gsBackgroundAllowed = true;")
+one("            bool overlayOpen = false;", "            bool overlayOpen = false;\n            bool gsBackgroundAllowed = true;\n            bool gsTeslaRequested = false;")
+# GyroStick has its own chord while this NRO is resident. Never change the
+# user's shared Tesla config. The other chord hands the loader back to ovlmenu.
+one("            impl::parseOverlaySettings();",
+    "            tsl::cfg::launchCombo=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Up;")
+one("""                    if (((shData->keysHeld & tsl::cfg::launchCombo) == tsl::cfg::launchCombo) && shData->keysDown & tsl::cfg::launchCombo) {""",
+    """                    constexpr u64 teslaCombo=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Up|HidNpadButton_StickR;
+                    if ((shData->keysHeld & teslaCombo)==teslaCombo && (shData->keysDown & teslaCombo)) {
+                        shData->gsTeslaRequested=true;
+                        eventFire(&shData->comboEvent);
+                    } else if (((shData->keysHeld & tsl::cfg::launchCombo) == tsl::cfg::launchCombo) && shData->keysDown & tsl::cfg::launchCombo) {""")
 one("                        else\n                            eventFire(&shData->comboEvent);",
     "                        else {\n                            shData->gsBackgroundAllowed = true;\n                            eventFire(&shData->comboEvent);\n                        }")
 one("                if (R_SUCCEEDED(rc)) {\n                    if (shData->overlayOpen)",
@@ -84,13 +94,42 @@ one("""        while (shData.running) {
                 }
                 continue;
             }
-            if(R_FAILED(wait))break;
+            if(R_FAILED(wait)){shData.running=false;break;}
             eventClear(&shData.comboEvent);
+            bool returnToTesla=false;
+            { std::scoped_lock lock(shData.dataMutex); returnToTesla=shData.gsTeslaRequested; }
+            if(returnToTesla) {
+                // setNextOverlay schedules an NRO handoff. It does not launch
+                // another overlay concurrently or modify Tesla's config.
+                tsl::setNextOverlay("sdmc:/switch/.overlays/ovlmenu.ovl");
+                shData.running=false;break;
+            }
             overlay->gsRestoreMenuLayer();
             gsBackgroundDrawn=false;
             { std::scoped_lock lock(shData.dataMutex);
               shData.overlayOpen=true;
               shData.keysDownPending=0; }""")
+one("""                    if (!overlay->fadeAnimationPlaying()) {
+                        overlay->handleInput(shData.keysDownPending, shData.keysHeld, shData.touchState.count, shData.touchState.touches[0], shData.joyStickPosLeft, shData.joyStickPosRight);
+                    }
+                    shData.keysDownPending = 0;""", """                    if(shData.gsTeslaRequested) {
+                        tsl::setNextOverlay("sdmc:/switch/.overlays/ovlmenu.ovl");
+                        overlay->close();
+                    } else if (!overlay->fadeAnimationPlaying()) {
+                        overlay->handleInput(shData.keysDownPending, shData.keysHeld, shData.touchState.count, shData.touchState.touches[0], shData.joyStickPosLeft, shData.joyStickPosRight);
+                    }
+                    shData.keysDownPending = 0;""")
+# Avoid leaving the worker running if the main wait fails; do not destroy its
+# event until it has stopped. Use atomics for the two shared lifetime flags.
+one("            bool running = false;", "            std::atomic<bool> running{false};")
+one("            bool overlayOpen = false;", "            std::atomic<bool> overlayOpen{false};")
+one("#include <switch.h>", "#include <switch.h>\n#include <atomic>")
+one("""        eventClose(&shData.comboEvent);
+
+        threadWaitForExit(&backgroundThread);
+        threadClose(&backgroundThread);""", """        threadWaitForExit(&backgroundThread);
+        threadClose(&backgroundThread);
+        eventClose(&shData.comboEvent);""")
 p.write_text(s)
 PY
 cp "$ROOT/sysmodule/core/gyro_config.h" "$DIR/include/gyro_config.h"
