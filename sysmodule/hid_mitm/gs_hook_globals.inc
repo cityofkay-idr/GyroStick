@@ -41,6 +41,7 @@ GsAutoCalibration gs_auto{};
 GsPrecisionCalibration gs_precision_cal;
 GsPrecisionRequest gs_precision_request;
 u64 gs_precision_seq=0,gs_precision_ns=0,gs_precision_wall=0;
+u64 gs_precision_report_id=0;
 u32 gs_precision_source=0;
 bool gs_precision_seen=false;
 bool gs_cal_request=false,gs_prev_active=false;
@@ -125,6 +126,7 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
         else dt=0.005f;
     }
     sample.sensor_dt_s=dt;
+    sample.report_id=++gs_precision_report_id;
     if(!gs_math_push(&gs_math,&sample))return false;
     gs_precision_seen=true;gs_precision_source=source;
     gs_precision_seq=seq;gs_precision_ns=stamp_ns;gs_precision_wall=now;
