@@ -9,14 +9,14 @@
 // Mouse intentionally retains its former numerical path until separately approved.
 #define GS_TAU 6.2831853071795864769f
 #define GS_RAD_PER_DEG 0.0174532925199432958f
-#define GS_FILTER_MAX 256u
+#define GS_FILTER_MAX 400u
 typedef struct {
     float x,y,dt;
 } GsFilterPoint;
 typedef struct {
     GsFilterPoint history[GS_FILTER_MAX];
     unsigned head,count;
-    uint64_t stamp;
+    uint64_t stamp,report_id;
     float x,y;
     bool valid;
 } GsRateFilter;
@@ -29,10 +29,10 @@ static inline void gs_p_reset(GsRateFilter *f) { memset(f,0,sizeof(*f)); }
 // Time-weighted history handles irregular reports; only new reports enter it.
 // GyroStick modification: normalized convex blend, intentional reversal guard.
 // Small movements averaged; large movements use the immediate component.
-static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float window,
+static inline void gs_p_filter_report(GsRateFilter *f,uint64_t stamp,uint64_t report_id,float dt,float window,
                               float threshold,float *x,float *y) {
-    if(f->valid && stamp==f->stamp){*x=f->x;*y=f->y;return;}
-    if(f->valid && (stamp<f->stamp || stamp-f->stamp>50))gs_p_reset(f);
+    if(f->valid && report_id==f->report_id){*x=f->x;*y=f->y;return;}
+    if(f->valid && (report_id<f->report_id || stamp<f->stamp || stamp-f->stamp>50))gs_p_reset(f);
     if(!isfinite(dt)||dt<=0||dt>0.05f) {gs_p_reset(f);dt=0.005f;}
     dt=fmaxf(dt,0.0005f);
     const float len=hypotf(*x,*y);
@@ -65,7 +65,12 @@ static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float win
             *y=*y*immediate+residual*sum_y/total;
         }
     }
-    f->stamp=stamp;f->valid=true;f->x=*x;f->y=*y;
+    f->stamp=stamp;f->report_id=report_id;f->valid=true;f->x=*x;f->y=*y;
+}
+// Compatibility entry for host cases with a unique millisecond stamp.
+static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float window,
+                               float threshold,float *x,float *y) {
+    gs_p_filter_report(f,stamp,stamp,dt,window,threshold,x,y);
 }
 // JSM cutoff/recovery applied AFTER rate filtering; direction preserved.
 static inline void gs_p_cutoff(float *x,float *y,float cutoff,float recovery) {
