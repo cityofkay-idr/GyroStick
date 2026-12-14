@@ -2,6 +2,7 @@
 #include <tesla.hpp>
 #include <gyro_config.h>
 #include <cstdio>
+#include <cerrno>
 #include <cstdlib>
 #include <algorithm>
 #include <cstring>
@@ -19,20 +20,20 @@ bool have_status=false;
 std::atomic<bool> overlay_visible{false},test_page_active{false};
 u64 diag_local_buttons=0;
 
+bool read_valid_cfg(const char *path,GyroStickSettings &value) {
+    FILE *f=fopen(path,"rb");
+    if(!f)return false;
+    GyroStickSettings temp{};
+    const size_t bytes=fread(&temp,1,sizeof(temp),f);
+    const bool exact=fgetc(f)==EOF && !ferror(f);
+    fclose(f);
+    if(!exact || bytes!=sizeof(temp) || !gs_validate_settings(&temp))return false;
+    value=temp;
+    return true;
+}
 bool read_cfg() {
     const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
-    for(const char *path:{GS_CONFIG_PATH,backup.c_str()}) {
-        FILE *f=fopen(path,"rb");
-        if(!f)continue;
-        GyroStickSettings temp{};
-        const size_t bytes=fread(&temp,1,sizeof(temp),f);
-        const bool exact=fgetc(f)==EOF && !ferror(f);
-        fclose(f);
-        if(exact&&bytes==sizeof(temp)&&gs_validate_settings(&temp)){
-            cfg=temp;return true;
-        }
-    }
-    return false;
+    return read_valid_cfg(GS_CONFIG_PATH,cfg) || read_valid_cfg(backup.c_str(),cfg);
 }
 bool read_status() {
     FILE *f=fopen(GS_STATUS_PATH,"rb");
@@ -58,15 +59,19 @@ bool save_cfg() {
     // FAT rename is not guaranteed atomic on a crash, but the checksum
     // rejects a partial/invalid configuration and the module uses last good.
     const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
-    FILE *old=fopen(GS_CONFIG_PATH,"rb");
-    const bool exists=old!=nullptr;
-    if(old)fclose(old);
-    if(exists) {
-        remove(backup.c_str());
+    GyroStickSettings previous{};
+    const bool primary_valid=read_valid_cfg(GS_CONFIG_PATH,previous);
+    if(primary_valid) {
+        if(remove(backup.c_str())!=0 && errno!=ENOENT){remove(tmp);return false;}
         if(rename(GS_CONFIG_PATH,backup.c_str())!=0){remove(tmp);return false;}
+    } else {
+        // An invalid primary must never replace the last valid backup.
+        // A read error also takes this route: preserve the backup, and fail
+        // rather than overwrite the primary if removing it is not possible.
+        if(remove(GS_CONFIG_PATH)!=0 && errno!=ENOENT){remove(tmp);return false;}
     }
     if(rename(tmp,GS_CONFIG_PATH)!=0){
-        if(exists)rename(backup.c_str(),GS_CONFIG_PATH);
+        // Leave any valid backup at its recovery path; both readers support it.
         remove(tmp);return false;
     }
     return true;
