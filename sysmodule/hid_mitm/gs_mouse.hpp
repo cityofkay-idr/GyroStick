@@ -29,7 +29,7 @@ struct GsMouseMotion {
         if(!left_armed && !left_down)left_armed=true;
         left=left_armed && left_down;
         if(last_ms && now>=last_ms && now-last_ms<=50) {
-            const double scale=6.0*double(now-last_ms)*double(gain)/100000.0;
+            const double scale=18.0*double(now-last_ms)*double(gain)/100000.0;
             fx+=vx*scale;fy+=vy*scale;
             dx=static_cast<int32_t>(fx);dy=static_cast<int32_t>(fy);
             fx-=dx;fy-=dy;

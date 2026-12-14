@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==12);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==13);
   assert(s.sense_x==600400 && s.sense_y==600400 && s.gyro_speed_curve_pct==105);
   assert(s.lateral_on==0 && s.lateral_gain==70000 && s.lateral_deadzone_mg==90);
   assert(s.deadzone_mrad==15 && s.anti_deadzone==9840 && s.smoothing_ms==10);
@@ -155,10 +155,10 @@ int main(void) {
   legacy11[GS_LEGACY_V11_FIELDS-1]=fnv1a_test((const unsigned char*)legacy11,sizeof(legacy11)-4);
   GyroStickSettings recovered11={0};
   assert(gs_upgrade_v11_settings(legacy11,sizeof(legacy11),&recovered11));
-  save11.mouse_left_button=1;gs_seal_settings(&save11);
+  save11.mouse_left_button=1;save11.mouse_gain_pct=133;gs_seal_settings(&save11);
   assert(memcmp(&save11,&recovered11,sizeof(save11))==0);
-  recovered11.mouse_gain_pct=1200;gs_seal_settings(&recovered11);assert(gs_validate_settings(&recovered11));
-  recovered11.mouse_gain_pct=1201;gs_seal_settings(&recovered11);assert(!gs_validate_settings(&recovered11));
+  recovered11.mouse_gain_pct=400;gs_seal_settings(&recovered11);assert(gs_validate_settings(&recovered11));
+  recovered11.mouse_gain_pct=401;gs_seal_settings(&recovered11);assert(!gs_validate_settings(&recovered11));
   recovered11.mouse_gain_pct=400;recovered11.mouse_left_button=0;
   gs_seal_settings(&recovered11);assert(!gs_validate_settings(&recovered11));
   recovered11.mouse_button=recovered11.mouse_left_button=GS_MOUSE_BUTTON_OFF;
@@ -166,6 +166,28 @@ int main(void) {
   legacy11[9]^=1;assert(!gs_upgrade_v11_settings(legacy11,sizeof(legacy11),&recovered11));
   puts("PASS v11 migration: preserved right button, new left button, gain limits, no duplicate mapping");
 
+  GyroStickSettings old12=gs_default_settings();old12.mouse_gain_pct=1200;
+  uint32_t legacy12[GS_LEGACY_V12_FIELDS]={0};
+  memcpy(legacy12,&old12,sizeof(legacy12)-4);legacy12[1]=12;legacy12[2]=sizeof(legacy12);
+  legacy12[GS_LEGACY_V12_FIELDS-1]=fnv1a_test((const unsigned char*)legacy12,sizeof(legacy12)-4);
+  GyroStickSettings v13={0};assert(gs_upgrade_v12_settings(legacy12,sizeof(legacy12),&v13));
+  assert(v13.mouse_gain_pct==400&&v13.cursor_micro_pct==30&&v13.st_sync==0);
+  v13.st_sync=1;v13.cursor_anti_deadzone=12345;v13.cursor_micro_pct=17;gs_seal_settings(&v13);
+  GyroStickSettings effective;gs_effective_settings(&v13,true,&effective);
+  assert(gs_validate_settings(&effective)&&effective.st_anti_deadzone==12345&&effective.gs_micro_pct==17);
+  gs_effective_settings(&v13,false,&effective);assert(effective.st_anti_deadzone==v13.anti_deadzone);
+  GsTestCommand test={GS_CONFIG_MAGIC,1000,32767,GS_STICK_RIGHT,0};gs_seal_test(&test);
+  assert(gs_validate_test(&test,1850)&&!gs_validate_test(&test,1851)&&!gs_validate_test(&test,999));
+  test.value=32768;gs_seal_test(&test);assert(!gs_validate_test(&test,1000));
+  assert(gs_step_value(9840,1,1,0,32000)==9841);
+  assert(gs_step_value(9840,50,-1,0,32000)==9790);
+  assert(gs_step_value(31999,50,1,0,32000)==32000);
+  assert(gs_step_value(1,50,-1,0,32000)==0);
+  assert(gs_step_value(9840,0,1,0,32000)==9841);
+  assert(gs_snap_value(9876,50,0,32000)==9900);
+  assert(gs_snap_value(32767,500,0,32767)==32767);
+  assert(gs_snap_value(101,50,1000,2000000)==1100);
+  puts("PASS v12 migration, shared compensation, effective ZL settings, test lease, exact slider");
   // Ring structure status metadata must reject corrupted indices.
   GyroStickStatus ring={0};
   ring.magic=GS_CONFIG_MAGIC;ring.version=GS_STATUS_VERSION;

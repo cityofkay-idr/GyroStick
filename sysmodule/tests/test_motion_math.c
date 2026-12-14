@@ -599,5 +599,27 @@ int main(void) {
     puts("PASS Astroneer math: noise gate, X direction, compensation and physical gain");
 
     puts("Prepared v0.10 tests: 2-axis acceleration, independent controls, physical stick takeover, velocity impulses and old gyro regressions");
+    // Exercise monotonic precision response and shared physical compensation.
+    GyroStickSettings precision=gs_default_settings();
+    precision.st_sync=1;precision.anti_deadzone=10000;precision.anti_deadzone_buffer=0;
+    precision.stick_gain_pct=100;
+    precision.st_micro_pct=25;precision.gs_micro_pct=25;precision.gs_micro_range=20;
+    precision.sense_x=100000;precision.sense_y=100000;precision.smoothing_ms=0;
+    precision.gyro_speed_curve_pct=precision.accel_boost=0;
+    precision.invert_x=0;precision.invert_y=0;precision.deadzone_mrad=15;seal(&precision);
+    GsMotionMath pm={0};int xx,yy,prev=0;
+    for(int i=800;i<=32767;i+=50){
+        assert(gs_math_apply(&pm,&precision,2000000,i,0,&xx,&yy));
+        assert(xx>=10000&&xx>=prev&&xx<=32767&&yy==0);prev=xx;
+    }
+    assert(gs_math_apply(&pm,&precision,2000000,32767,0,&xx,&yy)&&xx==32767);
+    gs_math_reset(&pm);GsMotion small={.timestamp_ms=2000010,.wy=.01501f,.az=1,.valid=true};
+    assert(gs_math_push(&pm,&small));assert(gs_math_apply(&pm,&precision,small.timestamp_ms,0,0,&xx,&yy));
+    assert(xx>=10000&&xx<=10002&&yy==0);
+    prev=xx;
+    for(int i=1;i<=100;i++){small.timestamp_ms+=10;small.wy=.015f+i*.003f;
+        assert(gs_math_push(&pm,&small));assert(gs_math_apply(&pm,&precision,small.timestamp_ms,0,0,&xx,&yy));
+        assert(xx>=prev&&xx<=32767);prev=xx;}
+    puts("PASS precision curve: continuous onset, monotonic response, shared ST compensation, saturation");
     return 0;
 }

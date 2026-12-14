@@ -16,6 +16,8 @@ namespace {
 GyroStickSettings cfg=gs_default_settings();
 GyroStickStatus status{};
 bool have_status=false;
+std::atomic<bool> overlay_visible{false},test_page_active{false};
+u64 diag_local_buttons=0;
 
 bool read_cfg() {
     FILE *f=fopen(GS_CONFIG_PATH,"rb");
@@ -27,7 +29,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v11_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v12_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v11_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v10_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v9_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
@@ -53,6 +56,7 @@ bool save_cfg() {
     mkdir("sdmc:/config/gyrostick",0777);
     cfg.generation++;
     gs_seal_settings(&cfg);
+    if(!gs_validate_settings(&cfg))return false;
     const char *tmp="sdmc:/config/gyrostick/settings.tmp";
     FILE *f=fopen(tmp,"wb");
     if(!f)return false;
@@ -153,7 +157,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v11_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v12_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v11_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v10_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v9_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
@@ -207,6 +212,7 @@ public:
         if(!have_status) {
             line(36,"Нет свежих данных модуля",0xF55F);
             line(65,"Запустите игру и включите GyroStick");
+            line(94,std::string("ZL (HID): ")+((diag_local_buttons&HidNpadButton_ZL)?"DOWN":"UP"));
             return;
         }
         const bool mouse=status.live_target==GS_TARGET_MOUSE;
@@ -215,8 +221,13 @@ public:
         line(58,std::string("Контроллер: ")+(status.live_pad?"OK":"нет")+
                 "   Датчик: "+(status.live_sensor?"OK":"нет"));
         line(86,"Калибровка: "+calibration_string(status.calibration_state));
-        line(114,std::string("Кнопка: ")+(status.live_key_down?"НАЖАТА":"отпущена")+
-                 "  "+(status.cursor_held?"Режим ON":"Режим OFF"));
+        const u64 keys[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
+        const u64 mouse_keys[5]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR,0};
+        const u64 selected=mouse?mouse_keys[cfg.mouse_button]:keys[cfg.cursor_button];
+        line(114,std::string("Кнопка (HID): ")+((diag_local_buttons&selected)?"DOWN":"UP")+
+                 "  Модуль: "+(status.live_key_down?"DOWN":"UP"));
+        line(166,std::string("Доп. режим: ")+(status.cursor_held?"ON":"OFF")+
+                 (status.live_saturated?"  MAX":""));
         line(142,"Гиро: "+std::to_string(status.gyro_mrad)+" мрад/с");
         if(mouse) {
             line(180,std::string("Виртуальная мышь: ")+(status.live_mouse_virtual?"ON":"OFF"));
@@ -231,9 +242,12 @@ public:
             line(410,status.live_mouse_activated?"HID активирован":"HID не активирован");
             line(438,"Данные системного HID мыши");
         } else {
-            line(180,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
-            line(208,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
-            const int cx=this->getX()+this->getWidth()/2,cy=top+350,radius=104;
+            line(194,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
+            line(222,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
+            line(250,"GS X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
+            line(278,"ST "+std::to_string(status.live_st_gain)+"%   GS/ST AD "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
+            line(306,"Микро GS/ST "+std::to_string(status.live_micro)+"/"+std::to_string(status.live_st_micro)+"%");
+            const int cx=this->getX()+this->getWidth()/2,cy=top+401,radius=70;
             r->drawCircle(cx,cy,radius,false,color(0xFEEE));
             r->drawRect(cx-radius,cy,2*radius,1,color(0xB888));
             r->drawRect(cx,cy-radius,1,2*radius,color(0xB888));
@@ -246,7 +260,7 @@ public:
             point(status.live_output_x,status.live_output_y,0xA5F9);
             line(486,"Жёлтый: ST   Зелёный: выход GS/ST");
         }
-        line(522,cfg.diagnostics_on?"Данные: до 4 Гц":"Данные: до 1 Гц");
+        line(522,"HID кнопка / данные игры раздельно");
         line(550,"B: назад");
     }
     virtual void layout(u16 x,u16 y,u16 w,u16 h) override {
@@ -265,6 +279,9 @@ public:
         auto *base=new tsl::elm::OverlayFrame("GyroStick","Текущие данные HID");
         base->setContent(new GyroPlot());
         return base;
+    }
+    virtual bool handleInput(u64 down,u64 held,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        diag_local_buttons=down|held;return false;
     }
     virtual void update() override {
         if(++frame%15!=0)return;
@@ -380,7 +397,7 @@ public:
 
 // Separate pages: mode edits never push another copy of the root.
 namespace {
-enum class Page {Main,Profiles,Slot,GS,ST,Extra,Mouse,Movement,System};
+enum class Page {Main,Profiles,Slot,GS,ST,Deadzone,Extra,Mouse,Movement,Diagnostics,System};
 unsigned active_profile=0;
 using List=tsl::elm::List;
 using Item=tsl::elm::ListItem;
@@ -438,24 +455,167 @@ Item *cycle(List *l,const std::string &name,uint32_t &field,unsigned count,
 Item *toggle(List *l,const std::string &name,uint32_t &field,bool reverse=false,bool active=false) {
     return cycle(l,name,field,2,[reverse](unsigned v){return std::string((bool(v)!=reverse)?"ON":"OFF");},active);
 }
-// One numeric control, retaining exact stored value until explicitly edited.
-// B is never handled by numeric controls. Left/Y subtract, Right/A add.
-// No u8 step counter overflow for the 641-position 50-unit deadzone.
+// Integer slider: no 8-bit trackbar quantisation, no repeated preset buttons.
+// The independent decimal step editor never changes the current value.
+class ExactSlider : public Item {
+    uint32_t &value,&step;uint32_t lo,hi;
+    std::string name;
+    std::function<std::string(unsigned)> label;
+    std::function<bool(uint32_t)> apply;
+    Clock::time_point repeat{};
+    int last_dir=0;
+    bool set(uint32_t v) {
+        if(v==value)return true;
+        return apply(v);
+    }
+public:
+    ExactSlider(std::string n,uint32_t &v,uint32_t &s,uint32_t l,uint32_t h,
+                std::function<std::string(unsigned)> fmt,std::function<bool(uint32_t)> cb)
+      :Item(n),value(v),step(s),lo(l),hi(h),name(n),label(fmt),apply(cb){}
+    void draw(tsl::gfx::Renderer *r) override {
+        const int x=getX()+14,y=getY(),w=std::max(1,int(getWidth())-28);
+        auto col=[](u16 c){return tsl::gfx::Renderer::a(c);};
+        r->drawString(name.c_str(),false,x,y+22,16,col(0xFFFF));
+        const auto val=label(value);
+        const auto [vw,vh]=r->drawString(val.c_str(),false,0,0,17,tsl::style::color::ColorTransparent);
+        (void)vh;r->drawString(val.c_str(),false,x+w-int(vw),y+22,17,col(0xA5F9));
+        const int p=int(uint64_t(value-lo)*w/(hi-lo));
+        r->drawRect(x,y+48,w,4,col(0xF666));
+        r->drawRect(x,y+48,p,4,col(0xA5F9));
+        r->drawCircle(x+p,y+50,7,true,col(0xFFFF));
+    }
+    bool handleInput(u64 down,u64 held,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if(down&HidNpadButton_B)return false;
+        const bool l=held&HidNpadButton_AnyLeft,r=held&HidNpadButton_AnyRight;
+        const int dir=l==r?0:r?1:-1;
+        if(!dir){last_dir=0;return false;}
+        const auto now=Clock::now();
+        if(dir!=last_dir || now>=repeat) {
+            const bool first=dir!=last_dir;last_dir=dir;
+            set(gs_step_value(value,step,dir,lo,hi));
+            repeat=now+std::chrono::milliseconds(first?350:110);
+        }
+        return true;
+    }
+    bool onTouch(tsl::elm::TouchEvent event,s32 x,s32 y,s32,s32,s32 ix,s32 iy) override {
+        if(event!=tsl::elm::TouchEvent::Release || !inBounds(ix,iy) || !inBounds(x,y))return false;
+        const int w=std::max(1,int(getWidth())-28);
+        const uint64_t off=uint64_t(std::clamp(x-int(getX())-14,0,w))*(hi-lo)/w;
+        set(gs_snap_value(static_cast<uint32_t>(off),step,lo,hi));
+        return true;
+    }
+};
+class StepField : public Item {
+    uint32_t &step;uint32_t max_step,original=1;
+    unsigned digit=0;bool editing=false;
+    void refresh(){
+        if(!editing){setValue(std::to_string(step));return;}
+        std::string v=std::to_string(step);
+        const unsigned digits=std::to_string(max_step).size();
+        v.insert(0,digits-v.size(),'0');
+        const auto at=v.size()-1-digit;
+        v.insert(at+1,"]");v.insert(at,"[");setValue(v);
+    }
+public:
+    StepField(uint32_t &s,uint32_t max):Item("Шаг ползунка",std::to_string(s)),step(s),max_step(max){}
+    bool isEditing()const{return editing;}
+    void cancel(){step=original;editing=false;refresh();}
+    bool onClick(u64 k) override {
+        if(k&HidNpadButton_B)return false;
+        if(k&HidNpadButton_A){if(!editing){original=step;digit=0;}editing=!editing;refresh();return true;}
+        return false;
+    }
+    bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if(!editing)return false;
+        if(down&HidNpadButton_B)return true;
+        const unsigned digits=std::to_string(max_step).size();
+        if(down&HidNpadButton_Left)digit=std::min(digits-1,digit+1);
+        if(down&HidNpadButton_Right && digit)digit--;
+        int64_t place=1;for(unsigned i=0;i<digit;i++)place*=10;
+        if(down&HidNpadButton_Up)step=static_cast<uint32_t>(std::clamp<int64_t>(int64_t(step)+place,1,max_step));
+        if(down&HidNpadButton_Down)step=static_cast<uint32_t>(std::clamp<int64_t>(int64_t(step)-place,1,max_step));
+        refresh();return true;
+    }
+};
+std::array<uint32_t,GS_SETTINGS_FIELDS> editor_steps{};
+uint32_t &editor_step(uint32_t &v,uint32_t initial) {
+    const auto index=(reinterpret_cast<uintptr_t>(&v)-reinterpret_cast<uintptr_t>(&cfg))/sizeof(uint32_t);
+    auto &s=editor_steps.at(index);if(!s)s=initial;return s;
+}
+class ValueGui : public tsl::Gui {
+    std::string name;uint32_t &value;uint32_t lo,hi;uint32_t &step;
+    std::function<std::string(unsigned)> label;Item *parent;StepField *field=nullptr;
+public:
+    ValueGui(std::string n,uint32_t &v,uint32_t l,uint32_t h,uint32_t s,
+             std::function<std::string(unsigned)> f,Item *p)
+      :name(n),value(v),lo(l),hi(h),step(editor_step(v,s)),label(f),parent(p){}
+    tsl::elm::Element *createUI() override {
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick",name);
+        auto *l=new List;
+        l->addItem(new ExactSlider(name,value,step,lo,hi,label,[this](uint32_t v){
+            if(!commit_field(value,v))return false;
+            parent->setValue(label(value));return true;
+        }));
+        field=new StepField(step,hi-lo);l->addItem(field);
+        frame->setContent(l);return frame;
+    }
+    bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if((down&HidNpadButton_B)&&field&&field->isEditing()){field->cancel();return true;}
+        return false;
+    }
+};
 Item *number(List *l,const std::string &name,uint32_t &field,int low,int high,int step,
              std::function<std::string(unsigned)> label={}) {
     if(!label)label=[](unsigned v){return std::to_string(v);};
     auto *i=new Item(name,label(field));auto *f=&field;
-    i->setClickListener([i,f,low,high,step,label](u64 k){
-        if(k&HidNpadButton_B)return false;
-        const bool up=k&(HidNpadButton_A|HidNpadButton_Right);
-        const bool down=k&(HidNpadButton_Y|HidNpadButton_Left);
-        if(up==down)return false;
-        const int v=std::clamp(int(*f)+(up?step:-step),low,high);
-        if(commit_field(*f,uint32_t(v)))i->setValue(label(*f));
-        return true;
+    i->setClickListener([i,f,name,low,high,step,label](u64 k){
+        if(!action_key(k))return false;
+        tsl::changeTo<ValueGui>(name,*f,low,high,step,label,i);return true;
     });
     l->addItem(i);return i;
 }
+void stop_test() {remove(GS_TEST_PATH);}
+bool write_test(uint32_t value) {
+    GsTestCommand cmd{GS_CONFIG_MAGIC,static_cast<uint32_t>(armTicksToNs(armGetSystemTick())/1000000ULL),value,cfg.target_stick,0};
+    gs_seal_test(&cmd);
+    mkdir("sdmc:/config",0777);mkdir("sdmc:/config/gyrostick",0777);
+    FILE *f=fopen(GS_TEST_PATH,"wb");if(!f)return false;
+    const bool good=fwrite(&cmd,1,sizeof(cmd),f)==sizeof(cmd);
+    return fclose(f)==0&&good;
+}
+class DeadzoneTestGui : public tsl::Gui {
+    uint32_t value=0,step=50;StepField *field=nullptr;
+    Clock::time_point last{};
+    bool focus_released=false;
+public:
+    tsl::elm::Element *createUI() override {
+        stop_test();test_page_active.store(true);auto *frame=new tsl::elm::OverlayFrame("Измерение мёртвой зоны","Удерживай ZL для курсора");
+        auto *l=new List;
+        l->addItem(new ExactSlider("Выход стика",value,step,0,32767,
+            [](unsigned v){return std::to_string(v);},[this](uint32_t v){value=v;last={};return true;}));
+        field=new StepField(step,32767);l->addItem(field);
+        frame->setContent(l);return frame;
+    }
+    ~DeadzoneTestGui() override {test_page_active.store(false);stop_test();}
+    void update() override {
+        if(!overlay_visible.load()){focus_released=false;last={};return;}
+        if(tsl::Overlay::get()->fadeAnimationPlaying())return;
+        if(!focus_released){tsl::hlp::requestForeground(false);focus_released=true;}
+        if(cfg.target_stick==GS_TARGET_MOUSE)return;
+        const auto now=Clock::now();
+        if(now-last>=std::chrono::milliseconds(200) && overlay_visible.load()){
+            last=now;write_test(value);if(!overlay_visible.load())stop_test();
+        }
+    }
+    bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if(down&HidNpadButton_B){
+            if(field&&field->isEditing()){field->cancel();return true;}
+            stop_test();if(focus_released)tsl::hlp::requestForeground(true);
+            focus_released=false;return false;
+        }
+        return false;
+    }
+};
 void heading(List *l,const std::string &v){l->addItem(new tsl::elm::CategoryHeader(v));}
 }
 class GyroGui : public tsl::Gui {
@@ -484,7 +644,7 @@ public:
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.11 experimental");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.12 experimental");
         auto *list=new List();
         switch(page) {
         case Page::Main:
@@ -498,10 +658,11 @@ public:
             clock_row=toggle(list,"Батарея и время",cfg.hud_clock);
             sub(list,"Настройки GyroStick",Page::GS);
             sub(list,"Настройки Physical Stick",Page::ST);
+            sub(list,"Мёртвая зона игры",Page::Deadzone);
             extra_row=sub(list,"Доп. режим по кнопке",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
             sub(list,"Настройки мыши",Page::Mouse);
             sub(list,"Перемещение консоли",Page::Movement);
-            action(list,"Диагностика",">",[]{tsl::changeTo<GyroDiagGui>();});
+            sub(list,"Диагностика",Page::Diagnostics);
             sub(list,"Системные настройки",Page::System);
             heading(list,"ZL+ZR+↑: GyroStick");
             heading(list,"L+R+↑+R3: Tesla");
@@ -534,11 +695,10 @@ public:
             });
             break;
         case Page::GS:
-            heading(list,"←/→ или Y/A: изменить");
             number(list,"Чувствительность GS X",cfg.sense_x,1000,2000000,49950);
             number(list,"Чувствительность GS Y",cfg.sense_y,1000,2000000,49950);
-            number(list,"Мёртвая зона GS",cfg.anti_deadzone,0,32000,50);
-            cycle(list,"Форма мёртвой зоны GS",cfg.deadzone_shape,2,shape_name);
+            number(list,"Малые движения",cfg.gs_micro_pct,5,100,5,pct);
+            number(list,"Диапазон малых движений",cfg.gs_micro_range,5,60,5,pct);
             number(list,"Быстрый поворот",cfg.gyro_speed_curve_pct,0,300,15,pct);
             number(list,"Резкий взмах",cfg.accel_boost,0,100,5,pct);
             number(list,"Сглаживание GS",cfg.smoothing_ms,0,200,10,ms);
@@ -547,10 +707,19 @@ public:
             toggle(list,"Инверсия Y",cfg.invert_y);
             break;
         case Page::ST:
-            heading(list,"←/→ или Y/A: изменить");
             number(list,"Чувствительность ST",cfg.stick_gain_pct,50,250,10,pct);
-            number(list,"Мёртвая зона ST",cfg.stick_gate,300,10300,50);
+            number(list,"Порог перехвата ST",cfg.stick_gate,300,10300,50);
+            number(list,"Малые отклонения ST",cfg.st_micro_pct,5,100,5,pct);
             number(list,"Пауза после ST",cfg.stick_release_ms,0,200,10,ms);
+            break;
+        case Page::Deadzone:
+            toggle(list,"Синхронизация GS/ST",cfg.st_sync);
+            number(list,"Компенсация GS",cfg.anti_deadzone,0,32000,50);
+            number(list,"Компенсация ST",cfg.st_anti_deadzone,0,32000,50);
+            cycle(list,"Форма GS",cfg.deadzone_shape,2,shape_name);
+            cycle(list,"Форма ST",cfg.st_shape,2,shape_name);
+            number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
+            heading(list,"Синхронизация: ST использует GS");
             break;
         case Page::Extra:
             toggle(list,"Дополнительный режим",cfg.cursor_enabled);
@@ -559,7 +728,11 @@ public:
                 [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_x,v));});
             number(list,"Чувствительность GS Y",cfg.cursor_gain_y_pct,10,400,10,
                 [](unsigned v){return std::to_string(gs_cursor_sensitivity(cfg.sense_y,v));});
-            number(list,"Мёртвая зона GS",cfg.cursor_anti_deadzone,0,32000,50);
+            number(list,"Малые движения GS",cfg.cursor_micro_pct,5,100,5,pct);
+            number(list,"Диапазон малых движений",cfg.cursor_micro_range,5,60,5,pct);
+            number(list,"Компенсация GS",cfg.cursor_anti_deadzone,0,32000,50);
+            number(list,"Компенсация ST",cfg.cursor_st_anti_deadzone,0,32000,50);
+            number(list,"Малые отклонения ST",cfg.cursor_st_micro_pct,5,100,5,pct);
             cycle(list,"Форма мёртвой зоны GS",cfg.cursor_shape,2,shape_name);
             number(list,"Чувствительность ST",cfg.cursor_stick_gain_pct,50,250,10,pct);
             number(list,"Быстрый поворот",cfg.cursor_fast_pct,0,300,15,pct);
@@ -607,6 +780,11 @@ public:
             cycle(list,"Тип реакции X/Y",cfg.lateral_mode,2,gesture_string);
             break;
         }
+        case Page::Diagnostics:
+            action(list,"Текущие сигналы",">",[]{tsl::changeTo<GyroDiagGui>();});
+            action(list,"Измерение мёртвой зоны",">",[]{tsl::changeTo<DeadzoneTestGui>();});
+            heading(list,"Тест: включи GyroStick, LS/RS");
+            break;
         case Page::System:
             cycle(list,"Источник",cfg.source,3,source_string);
             cycle(list,"Ориентация приставки",cfg.orientation_mode,3,orientation_string);
@@ -622,7 +800,7 @@ public:
                 last_save=Clock::now();active_profile=0;rebuild_pending=true;return true;
             });
             action(list,"Закрыть оверлей полностью","A",[]{tsl::Overlay::get()->close();});
-            heading(list,"GyroStick / v0.11 experimental");
+            heading(list,"GyroStick / v0.12 experimental");
             break;
         }
         frame->setContent(list);return frame;
@@ -679,10 +857,12 @@ class GyroOverlay : public tsl::Overlay {
     }
 public:
     virtual void initServices() override {
-        fsdevMountSdmc();read_cfg();
+        fsdevMountSdmc();stop_test();read_cfg();
         psm_ok=R_SUCCEEDED(psmInitialize());time_ok=R_SUCCEEDED(timeInitialize());
     }
-    virtual void exitServices() override {if(psm_ok)psmExit();if(time_ok)timeExit();}
+    virtual void onShow() override {overlay_visible.store(true);}
+    virtual void onHide() override {overlay_visible.store(false);if(test_page_active.load())stop_test();}
+    virtual void exitServices() override {overlay_visible.store(false);stop_test();if(psm_ok)psmExit();if(time_ok)timeExit();}
     virtual std::unique_ptr<tsl::Gui> loadInitialGui() override {return initially<GyroGui>();}
     virtual bool backgroundEnabled() const override {return cfg.hud_stick||cfg.hud_clock;}
     virtual void drawBackground(tsl::gfx::Renderer *r) override {

@@ -19,7 +19,16 @@ u32 gs_trace_count=0,gs_trace_next=0,gs_diag_sequence=0;
 u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
 u32 gs_trace_mode=0,gs_trace_peak_radius=0;
 bool gs_trace_armed=false;
-bool gs_diag_cursor=false;
+bool gs_diag_cursor=false,gs_test_active=false;
+u64 gs_test_read_ms=0;
+GsTestCommand gs_test{};
+void gs_read_test(u64 now) {
+    if(gs_test_read_ms && now-gs_test_read_ms<100)return;
+    gs_test_read_ms=now;
+    FILE *f=fopen(GS_TEST_PATH,"rb");if(!f){gs_test={};return;}
+    GsTestCommand v{};const bool ok=fread(&v,1,sizeof(v),f)==sizeof(v);fclose(f);
+    if(ok&&gs_validate_test(&v,static_cast<u32>(now)))gs_test=v;
+}
 GyroStickStatus gs_live{};
 GsMouseMotion gs_mouse_motion{};
 bool gs_mouse_virtual=false;
@@ -80,7 +89,8 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!(gs_upgrade_v11_settings(&input,static_cast<u32>(bytes),&converted) ||
+        if(!(gs_upgrade_v12_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v11_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v10_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
              gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
@@ -168,7 +178,7 @@ void gs_record_stick_trace(u64 now_ms,u32 mode,int x,int y) {
 }
 void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
-       now_ms-gs_status_written_ms<((gs_cfg.diagnostics_on||gs_cfg.hud_stick)?250U:1000U)) return;
+       now_ms-gs_status_written_ms<(gs_test_active?100U:(gs_cfg.diagnostics_on||gs_cfg.hud_stick)?250U:1000U)) return;
     gs_status_written_ms=now_ms;
     GyroStickStatus s=gs_live;
     s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
@@ -205,5 +215,10 @@ void gs_patch_state(void *state,void *) {
     if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
         // Only the assigned shoulder button is repurposed, never Plus or Minus.
         pad->buttons &= ~gs_mouse_mask;
+    } else if(gs_test_active) {
+        auto &stick=gs_selected_stick(*pad,gs_cfg.target_stick==GS_STICK_LEFT);
+        stick.x=static_cast<s32>(gs_test.value);stick.y=0;
+        // Navigation of the test overlay must not operate the game; ZL remains native.
+        pad->buttons &= ~(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A|HidNpadButton_B);
     } else gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }

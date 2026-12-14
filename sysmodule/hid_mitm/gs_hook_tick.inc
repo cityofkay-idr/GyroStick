@@ -8,6 +8,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_source_used=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
+        gs_test_active=false;gs_test={};gs_test_read_ms=0;
         gs_release_mouse();
         gs_mouse_motion=GsMouseMotion{};
         gs_mouse_virtual=gs_mouse_native_connected=false;
@@ -17,6 +18,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_cal_source=0;gs_cal_pad=GS_NO_PAD_RING;gs_mouse_activate_ms=0;gs_mouse_activated=false;
     }
     gs_load_settings(now);
+    gs_read_test(now);
 
     // Select one connected native pad. Use exactly this same ring for the
     // physical stick, hotkey, held-button mode and output injection.
@@ -195,45 +197,45 @@ void HidSharedMemoryEntry::Tick() {
     int adjusted_x=native_x,adjusted_y=native_y;
     bool fresh=false;
     bool cursor_held=false;
+    GyroStickSettings effective=gs_cfg;
     if(gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
-        // Optional held-button mode keeps the physical button visible
-        // to the game; it only changes the virtual gyro stick curve.
-        // No alternate mode is active unless explicitly enabled.
-        GyroStickSettings effective=gs_cfg;
-        // Removed options stay inert even if an older profile retained them.
-        effective.delay_ms=0;effective.cross_enabled=0;
         const u64 cursor_buttons[6]={
             HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
             HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y
         };
-        cursor_held=effective.cursor_enabled &&
-            effective.cursor_button<6 &&
-            (native_pad.buttons&cursor_buttons[effective.cursor_button]);
-        if(cursor_held) {
-            effective.sense_x=gs_cursor_sensitivity(gs_cfg.sense_x,gs_cfg.cursor_gain_x_pct);
-            effective.sense_y=gs_cursor_sensitivity(gs_cfg.sense_y,gs_cfg.cursor_gain_y_pct);
-            effective.gyro_speed_curve_pct=gs_cfg.cursor_fast_pct;
-            effective.anti_deadzone=gs_cfg.cursor_anti_deadzone;
-            effective.stick_gain_pct=gs_cfg.cursor_stick_gain_pct;
-            effective.deadzone_shape=gs_cfg.cursor_shape;
-            // Preserve user's chosen game deadzone shape in cursor mode.
-            // Per-axis was preferred in real Switch tests; circular remains optional.
-            // Disable angular *acceleration* spikes in cursor mode.
-            // Only the velocity-based curve remains configurable.
-            effective.accel_boost=0;
+        cursor_held=gs_cfg.cursor_enabled && (native_pad.buttons&cursor_buttons[gs_cfg.cursor_button]);
+        gs_effective_settings(&gs_cfg,cursor_held,&effective);
+        // On a mode transition, discard only the old gain/filter history.
+        // Preserve calibration, recent sensor samples and stick ownership.
+        if(cursor_held!=gs_diag_cursor) {
+            gs_math.filtering=false;gs_math.previous_sample_ms=0;
+            gs_math.last_calc_ms=0;gs_math.smoothed_x=gs_math.smoothed_y=0;
         }
-        gs_seal_settings(&effective);
-        // Initial calibration: native stick works; periodic calibration keeps old bias.
         if(!(gs_auto.pending && gs_math.calibration_state!=2 && hypotf(native_x,native_y)<effective.stick_gate))
-            fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,
-                            &adjusted_x,&adjusted_y);
+            fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,&adjusted_x,&adjusted_y);
+    }
+    const bool was_test=gs_test_active;
+    gs_test_active=gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE &&
+        gs_validate_test(&gs_test,static_cast<u32>(now)) && gs_test.target==gs_cfg.target_stick;
+    if(gs_test_active) {
+        // Exact output (no gain, compensation, gesture, smoothing or physical input).
+        adjusted_x=static_cast<int>(gs_test.value);adjusted_y=0;fresh=true;
+    } else if(was_test) {
+        // Restore ordinary processing on the next sample, no retained test signal.
+        gs_math.filtering=false;
     }
     gs_diag_cursor=cursor_held;
+    gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;
+    gs_live.live_st_gain=effective.stick_gain_pct;gs_live.live_ad=effective.anti_deadzone;
+    gs_live.live_micro=effective.gs_micro_pct;gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
+    gs_live.live_st_micro=effective.st_micro_pct;gs_live.live_fast=effective.gyro_speed_curve_pct;
+    gs_live.live_test=gs_test_active;
+    gs_live.live_saturated=fresh&&(abs(adjusted_x)>=32767||abs(adjusted_y)>=32767);
     gs_record_stick_trace(now,fresh && gs_active?gs_math.mode:0,
                           adjusted_x,adjusted_y);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
-    gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);
+    gs_patch_enabled=gs_test_active||(fresh&&(gs_delta_x || gs_delta_y));
     // Keep last sensor identity across brief gaps. Resetting to zero
     // on each stale frame discarded gyro calibration at the next sample.
     // The separate 'fresh' bit tells Tesla whether output is currently live.
@@ -272,6 +274,7 @@ void HidSharedMemoryEntry::Tick() {
         GyroStickSettings rate=gs_cfg;
         rate.sense_x=rate.sense_y=1000;
         rate.anti_deadzone=rate.anti_deadzone_buffer=0;
+        rate.gs_micro_pct=100;rate.st_sync=0;rate.st_anti_deadzone=0;rate.st_micro_pct=100;
         rate.lateral_on=rate.lateral_y_on=rate.cross_enabled=0;
         rate.gyro_speed_curve_pct=rate.accel_boost=rate.delay_ms=0;
         gs_seal_settings(&rate);

@@ -9,6 +9,34 @@ static float clamp(float x,float a,float b){return minf(b,maxf(a,x));}
 static int32_t clamp_stick(float v) {
     return (int32_t)lroundf(clamp(v,-32767.0f,32767.0f));
 }
+// C1 continuous micro curve, identity above the configured range.
+static float micro_curve(float t,uint32_t percent,uint32_t range) {
+    const float k=range/100.0f;
+    if(percent==100 || t>=k || t<=0)return t;
+    const float u=1.0f-t/k;
+    return t*(1.0f-(1.0f-percent/100.0f)*u*u);
+}
+static void shape_micro(float *x,float *y,uint32_t percent,uint32_t range) {
+    const float mag=hypotf(*x,*y);
+    if(mag>0.000001f && percent!=100) {
+        const float t=mag/32767.0f,scale=micro_curve(t,percent,range)/t;
+        *x*=scale;*y*=scale;
+    }
+}
+// One mapping for GS/ST. A zero input is always zero, both signs symmetric.
+static void compensate(float *x,float *y,uint32_t ad,uint32_t buffer,uint32_t shape) {
+    if(!ad)return;
+    const float mag=hypotf(*x,*y);
+    if(mag<=0.000001f)return;
+    const float floor=minf(32600.0f,(float)ad+buffer);
+    if(!shape) {
+        const float mapped=floor+(32767.0f-floor)*clamp(mag/32767.0f,0,1);
+        *x*=mapped/mag;*y*=mapped/mag;
+    } else {
+        if(fabsf(*x)>0.000001f)*x=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*x)/32767.0f,0,1),*x);
+        if(fabsf(*y)>0.000001f)*y=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*y)/32767.0f,0,1),*y);
+    }
+}
 void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
 void gs_math_restart_motion(GsMotionMath *m) {
     if(!m)return;
@@ -176,8 +204,23 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->lateral_velocity[0]=m->lateral_velocity[1]=0;
             m->lateral_last_sample_ms=0;
             const float gain=(float)config->stick_gain_pct/100.0f;
-            *ox=clamp_stick((float)px*gain);
-            *oy=clamp_stick((float)py*gain);
+            float sx=(float)px*gain,sy=(float)py*gain;
+            const uint32_t ad=config->st_sync?config->anti_deadzone:config->st_anti_deadzone;
+            const uint32_t shape=config->st_sync?config->deadzone_shape:config->st_shape;
+            if(ad || config->st_micro_pct!=100) {
+                // At the engage threshold start at the common floor, not
+                // at the full physical offset. Hysteresis retains minimum
+                // output until release; the optional release pause is neutral.
+                const float mag=hypotf((float)px,(float)py);
+                const float t=mag>release?maxf(1.0f/32767.0f,
+                    clamp((mag-engage)/(32767.0f-engage),0,1)):0;
+                const float scale=mag>0.000001f?t*32767.0f/mag:0;
+                sx*=scale;sy*=scale;
+                shape_micro(&sx,&sy,config->st_micro_pct,20);
+                compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
+            }
+            m->last_pre_x=sx;m->last_pre_y=sy;
+            *ox=clamp_stick(sx);*oy=clamp_stick(sy);
             m->last_output_radius=hypotf((float)*ox,(float)*oy);
             return true; // physical stick speed works without any gyro stream
         }
@@ -284,7 +327,9 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     } else {
         // Only half of the noise gate is deducted after recognition. The old
         // code deducted the whole threshold and lost sub-degree aim again.
-        const float scale=(mag-0.5f*dead)/mag;
+        // Precision mode removes the full noise threshold; legacy linear
+        // profiles and mouse retain their tested response.
+        const float scale=(mag-(config->gs_micro_pct<100 && config->target_stick!=GS_TARGET_MOUSE?dead:0.5f*dead))/mag;
         x*=scale;
         y*=scale;
     }
@@ -430,29 +475,9 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     float output_y=m->smoothed_y+m->lateral_filtered_y;
     m->last_pre_x=output_x;
     m->last_pre_y=output_y;
-    const float base_mag=hypotf(output_x,output_y);
-    if(base_mag>0.000001f && config->anti_deadzone>0) {
-        // The buffer moves just beyond the game's hard threshold,
-        // while preserving angular direction and the output's full range.
-        const float floor=minf(32600.0f,
-            (float)config->anti_deadzone+(float)config->anti_deadzone_buffer);
-        if(config->deadzone_shape==0) {
-            const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
-            const float mapped=floor+(32767.0f-floor)*frac;
-            output_x*=mapped/base_mag;
-            output_y*=mapped/base_mag;
-        } else {
-            // Independent thresholds for games with square deadzones.
-            if(fabsf(output_x)>0.000001f)
-                output_x=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(output_x)/32767.0f,0,1),
-                    output_x);
-            if(fabsf(output_y)>0.000001f)
-                output_y=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(output_y)/32767.0f,0,1),
-                    output_y);
-        }
-    }
+    if(config->target_stick!=GS_TARGET_MOUSE)
+        shape_micro(&output_x,&output_y,config->gs_micro_pct,config->gs_micro_range);
+    compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
     // Gyro/gesture mode is exclusive. Never mix with physical stick.
     *ox=clamp_stick(output_x);
     *oy=clamp_stick(output_y);

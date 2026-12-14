@@ -39,9 +39,9 @@ static void test_mouse() {
     m.step(100,0,0,100,true,false,true);assert(!m.right);
     m.step(105,0,0,100,false,false,true);assert(!m.right);
     m.step(110,1000,-500,100,true,false,true);
-    assert(m.right && m.dx==30 && m.dy==-15 && m.x==670 && m.y==345);
+    assert(m.right && m.dx==90 && m.dy==-45 && m.x==730 && m.y==315);
     m.step(115,1000,-500,100,false,false,true);
-    assert(!m.right && m.dx==30 && m.dy==-15);
+    assert(!m.right && m.dx==90 && m.dy==-45);
     m.reset();
     m.step(200,0,0,100,false,true,true);
     m.step(205,0,0,100,true,true,true);assert(m.right);
@@ -58,16 +58,16 @@ static void test_mouse() {
     m.step(400,1000,1000,400,false,true,true);assert(m.dx==0 && m.dy==0);
     m.x=1278;m.y=1;
     m.step(405,1000,-1000,400,false,true,true);
-    assert(m.x==1279 && m.y==0 && m.dx==120 && m.dy==-120);
-    m.reset();m.step(500,0,0,1200,false,false,true,true);assert(!m.left);
-    m.step(505,0,0,1200,false,false,true,false);assert(!m.left);
-    m.step(510,1000,-1000,1200,true,false,true,true);assert(m.left&&m.right&&m.dx==360&&m.dy==-360);
-    m.step(515,0,0,1200,false,false,true,true);assert(m.left&&!m.right&&m.dx==0&&m.dy==0);
-    m.step(520,0,0,1200,false,false,false,true);assert(!m.left&&!m.right);
+    assert(m.x==1279 && m.y==0 && m.dx==360 && m.dy==-360);
+    m.reset();m.step(500,0,0,400,false,false,true,true);assert(!m.left);
+    m.step(505,0,0,400,false,false,true,false);assert(!m.left);
+    m.step(510,1000,-1000,400,true,false,true,true);assert(m.left&&m.right&&m.dx==360&&m.dy==-360);
+    m.step(515,0,0,400,false,false,true,true);assert(m.left&&!m.right&&m.dx==0&&m.dy==0);
+    m.step(520,0,0,400,false,false,false,true);assert(!m.left&&!m.right);
     m.reset();m.step(600,1,-1,25,false,false,true);
     int dx=0,dy=0;for(uint64_t stamp=605;stamp<=1600;stamp+=5){m.step(stamp,1,-1,25,false,false,true);dx+=m.dx;dy+=m.dy;}
-    assert(dx==1&&dy==-1);
-    std::puts("PASS mouse gain: sixfold, 1200 percent, fractional slow movement, independent buttons");
+    assert(dx==4&&dy==-4);
+    std::puts("PASS mouse gain: 400 percent max with preserved range, fractional slow movement, independent buttons");
 
     MouseRing ring{},copy{};
     ring.header.buffer_count=17;ring.header.count=1;ring.header.tail=0;
