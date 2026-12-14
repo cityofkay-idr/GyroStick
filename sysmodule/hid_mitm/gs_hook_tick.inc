@@ -186,7 +186,8 @@ void HidSharedMemoryEntry::Tick() {
         PauseSensor();
     }
 
-    // Periodic calibration retains the last usable bias while collecting.
+    // Precision: bounded adaptive startup or explicit manual request only.
+    // The original periodic mouse calibration is intentionally unchanged.
     if(!gs_active || !have_pad) {
         gs_auto.cancel();gs_precision_cal.reset();gs_prev_active=false;
     } else {
@@ -198,10 +199,21 @@ void HidSharedMemoryEntry::Tick() {
                 gs_math.filtering=false;
             }
             gs_auto.cancel();gs_precision_cal.reset();gs_cal_source=gs_source_used;gs_cal_pad=gs_target_offset;
-            if(gs_cfg.auto_calibrate || gs_cfg.target_stick==GS_TARGET_MOUSE)gs_auto.request();
+            if(gs_cfg.target_stick==GS_TARGET_MOUSE)gs_auto.request();
+            else if(gs_math.count && gs_precision_request.initial(gs_cfg.auto_calibrate,gs_math.calibration_state==2)) {
+                gs_precision_request.start(now,false);gs_auto.request();
+            }
         }
-        if(gs_cal_request) {gs_auto.request();gs_precision_cal.reset();gs_cal_request=false;}
-        if(gs_cfg.auto_calibrate && gs_auto.due(now))gs_auto.request();
+        if(gs_cal_request) {
+            if(gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_precision_request.start(now,true);
+            gs_auto.request();gs_precision_cal.reset();gs_cal_request=false;
+        }
+        if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+            if(gs_cfg.auto_calibrate && gs_auto.due(now))gs_auto.request();
+        } else if(gs_auto.pending && (gs_precision_request.expired(now) ||
+                  (!gs_precision_request.manual && !gs_cfg.auto_calibrate))) {
+            gs_auto.cancel();gs_precision_cal.reset();
+        }
         if(gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50) {
             const auto &v=gs_math.samples[(gs_math.next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER];
             bool calibrated=false;
@@ -221,7 +233,8 @@ void HidSharedMemoryEntry::Tick() {
                 if(aiming || stick_owns || testing)gs_precision_cal.reset();
                 else if(new_precision_sample)calibrated=gs_precision_cal.observe(
                     v.timestamp_ms,v.sensor_dt_s,v.wx,v.wy,v.wz,v.ax,v.ay,v.az,
-                    gs_math.gyro_bias,gs_math.calibration_state==2,true,gs_auto.bias);
+                    gs_math.gyro_bias,gs_math.calibration_state==2,true,gs_auto.bias,
+                    gs_precision_request.manual);
                 if(calibrated){gs_auto.pending=false;gs_auto.last_done=v.timestamp_ms;gs_auto.clear_samples();}
             }
             if(calibrated) {
