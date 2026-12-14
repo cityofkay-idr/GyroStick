@@ -65,6 +65,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_math_reset(&gs_math);gs_reset_precision_clock();gs_auto.cancel();gs_prev_active=false;
     }
     bool have_gyro=false;
+    bool new_precision_sample=false;
     // Detect real Joy-Con/handheld right-side SixAxis ring.
     // Start sampling via the SAME game's ARUID with our independent genuine HID session.
     // Native HID samples are always read from real_, never from the game copy.
@@ -144,8 +145,10 @@ void HidSharedMemoryEntry::Tick() {
                         if(gs_source_used!=1) gs_math_reset(&gs_math);
                         gs_source_used=1;
                         gs_math_push(&gs_math,&sample);
-                    } else if(gs_push_precision_sample(sample,1,motion.sampling_number,0,motion.delta_time,now))
+                    } else if(gs_push_precision_sample(sample,1,motion.sampling_number,0,motion.delta_time,now)) {
                         native_last_ms_=now;
+                        new_precision_sample=true;
+                    }
                 }
             }
             have_gyro=native_last_ms_ && now>=native_last_ms_ && now-native_last_ms_<(gs_cfg.target_stick==GS_TARGET_MOUSE?120:50);
@@ -175,7 +178,9 @@ void HidSharedMemoryEntry::Tick() {
                 if(gs_source_used!=2) gs_math_reset(&gs_math);
                 gs_source_used=2;
                 gs_math_push(&gs_math,&sample);
-            } else gs_push_precision_sample(sample,2,input.sample,input.timestamp,0,now);
+            } else if(gs_push_precision_sample(sample,2,input.sample,input.timestamp,0,now)) {
+                new_precision_sample=true;
+            }
         }
     } else if(started_ && gs_cfg.source!=2) {
         PauseSensor();
@@ -206,10 +211,18 @@ void HidSharedMemoryEntry::Tick() {
                 const u64 cursor_buttons[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
                 const auto &stick=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
                 const bool aiming=gs_cfg.cursor_enabled && (native_pad.buttons&cursor_buttons[gs_cfg.cursor_button]);
-                const bool allowed=!aiming && hypotf(stick.x,stick.y)<gs_cfg.stick_gate;
-                calibrated=gs_precision_cal.observe(v.timestamp_ms,v.sensor_dt_s,
-                    v.wx,v.wy,v.wz,v.ax,v.ay,v.az,gs_math.gyro_bias,
-                    gs_math.calibration_state==2,allowed,gs_auto.bias);
+                const float magnitude=hypotf(stick.x,stick.y);
+                const float engage=static_cast<float>(gs_cfg.stick_gate);
+                const bool stick_owns=magnitude>=engage ||
+                    (gs_math.stick_active && magnitude>engage*0.60f);
+                const bool testing=gs_validate_test(&gs_test,static_cast<u32>(now)) &&
+                    gs_test.target==gs_cfg.target_stick;
+                // Break the stillness proof immediately on input, even between
+                // reports. Never re-observe an old report after this reset.
+                if(aiming || stick_owns || testing)gs_precision_cal.reset();
+                else if(new_precision_sample)calibrated=gs_precision_cal.observe(
+                    v.timestamp_ms,v.sensor_dt_s,v.wx,v.wy,v.wz,v.ax,v.ay,v.az,
+                    gs_math.gyro_bias,gs_math.calibration_state==2,true,gs_auto.bias);
                 if(calibrated){gs_auto.pending=false;gs_auto.last_done=v.timestamp_ms;gs_auto.clear_samples();}
             }
             if(calibrated) {
