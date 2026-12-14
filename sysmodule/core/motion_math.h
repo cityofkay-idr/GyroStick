@@ -14,6 +14,7 @@ typedef struct {
     float linear_g[3];  // gravity-corrected acceleration captured at same timestamp
     bool linear_valid;
     float sensor_dt_s; // actual sensor interval, zero if unknown; freshness uses timestamp_ms
+    uint64_t report_id; // nonzero accepted precision identity, independent of wall time
 } GsMotion;
 
 typedef struct {
@@ -23,7 +24,7 @@ typedef struct {
     uint64_t latest_ms, last_calc_ms;
     float smoothed_x, smoothed_y;
     float previous_x,previous_y;
-    uint64_t previous_sample_ms;
+    uint64_t previous_sample_ms,previous_report_id;
     bool filtering;
     bool gravity_valid;
     float gravity_ref[3];    // low-pass estimate, same units as sensor (G or m/s^2)
