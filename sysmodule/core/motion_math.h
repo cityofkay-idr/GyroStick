@@ -49,6 +49,10 @@ typedef struct {
     float precision_accel; // cached for repeated HID reads of one sample
 } GsMotionMath;
 
+// Shared exclusive ownership predicate: math and calibration must agree.
+static inline bool gs_stick_owns(bool previous,float magnitude,float engage) {
+    return magnitude>=engage || (previous && magnitude>engage*0.60f);
+}
 void gs_math_reset(GsMotionMath *);
 void gs_math_restart_motion(GsMotionMath *); // retains completed calibration
 bool gs_math_push(GsMotionMath *,const GsMotion *);
