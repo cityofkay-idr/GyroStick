@@ -1,0 +1,80 @@
+#ifndef GS_PRECISION_MATH_H
+#define GS_PRECISION_MATH_H
+#include <math.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+
+// Gyro input: Switch HID turns/s; internal stick kernel: rad/s.
+// Mouse intentionally retains its former numerical path until separately approved.
+#define GS_TAU 6.2831853071795864769f
+#define GS_RAD_PER_DEG 0.0174532925199432958f
+#define GS_FILTER_MAX 256u
+typedef struct {
+    float x,y,dt;
+} GsFilterPoint;
+typedef struct {
+    GsFilterPoint history[GS_FILTER_MAX];
+    unsigned head,count;
+    uint64_t stamp;
+    float x,y;
+    bool valid;
+} GsRateFilter;
+static inline float gs_p_clamp(float x,float lo,float hi) {
+    return fminf(hi,fmaxf(lo,x));
+}
+static inline void gs_p_reset(GsRateFilter *f) { memset(f,0,sizeof(*f)); }
+// Adapted from JoyShockMapper GetSmoothedGyro (MIT, Julian Smart),
+// commit 980dc52c09fbdfb3378b04a8a1895ea3157c29e1.
+// Time-weighted history handles irregular reports; only new reports enter it.
+// Small movements averaged; large movements use the immediate component.
+static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float window,
+                              float threshold,float *x,float *y) {
+    if(f->valid && stamp==f->stamp){*x=f->x;*y=f->y;return;}
+    if(f->valid && (stamp<f->stamp || stamp-f->stamp>50))gs_p_reset(f);
+    if(!isfinite(dt)||dt<=0||dt>0.05f) {gs_p_reset(f);dt=0.005f;}
+    dt=fmaxf(dt,0.0005f);
+    const float len=hypotf(*x,*y);
+    const float immediate=window<=0||threshold<=0?1.0f:
+        gs_p_clamp((len-threshold*0.5f)/(threshold*0.5f),0,1);
+    const float residual=1-immediate;
+    // At high speed bypass averaging and discard old slow movement.
+    if(immediate>=1.0f) {
+        f->head=f->count=0;
+    } else {
+        GsFilterPoint *point=&f->history[f->head];
+        point->x=*x*residual;point->y=*y*residual;point->dt=dt;
+        f->head=(f->head+1)%GS_FILTER_MAX;
+        if(f->count<GS_FILTER_MAX)++f->count;
+        float sum_x=0,sum_y=0,total=0;
+        for(unsigned i=0;i<f->count && total<window;i++){
+            const GsFilterPoint *p=&f->history[(f->head+GS_FILTER_MAX-1-i)%GS_FILTER_MAX];
+            const float w=fminf(p->dt,window-total);
+            sum_x+=p->x*w;sum_y+=p->y*w;total+=w;
+        }
+        *x=*x*immediate+(total>0?sum_x/total:0);
+        *y=*y*immediate+(total>0?sum_y/total:0);
+    }
+    f->stamp=stamp;f->valid=true;f->x=*x;f->y=*y;
+}
+// JSM cutoff/recovery applied AFTER rate filtering; direction preserved.
+static inline void gs_p_cutoff(float *x,float *y,float cutoff,float recovery) {
+    const float n=hypotf(*x,*y);
+    if(n<=cutoff || n<=1e-9f){*x=*y=0;return;}
+    if(recovery>cutoff){
+        const float f=gs_p_clamp((n-cutoff)/(recovery-cutoff),0,1);
+        *x*=f;*y*=f;
+    }
+}
+// Circle (L2) or square (Linf) boundary. Scale the vector as a whole.
+// This is an approximation for games with independent per-axis transfer curves,
+// not an inverse of an arbitrary game response.
+static inline void gs_p_compensate(float *x,float *y,uint32_t ad,uint32_t buffer,uint32_t shape) {
+    const float n=shape?fmaxf(fabsf(*x),fabsf(*y)):hypotf(*x,*y);
+    if(n<=1e-6f){*x=*y=0;return;}
+    const float floor=ad?fminf(32600.0f,(float)ad+buffer):0;
+    const float mapped=floor+(32767-floor)*gs_p_clamp(n/32767,0,1);
+    const float scale=mapped/n;
+    *x*=scale;*y*=scale;
+}
+#endif

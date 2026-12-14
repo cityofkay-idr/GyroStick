@@ -5,6 +5,7 @@ void HidSharedMemoryEntry::Tick() {
     if(gs_owner_pid!=pid_) {
         gs_owner_pid=pid_;
         gs_math_reset(&gs_math);
+        gs_reset_precision_clock();
         gs_source_used=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
@@ -18,6 +19,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_cal_source=0;gs_cal_pad=GS_NO_PAD_RING;gs_mouse_activate_ms=0;gs_mouse_activated=false;
     }
     gs_load_settings(now);
+    gs_math.precision_kernel=gs_cfg.target_stick!=GS_TARGET_MOUSE;
     gs_read_test(now);
 
     // Select one connected native pad. Use exactly this same ring for the
@@ -52,11 +54,16 @@ void HidSharedMemoryEntry::Tick() {
         if(gs_hotkey_offset==gs_target_offset && combo && !gs_combo_was_down) {
             gs_active=!gs_active;
             gs_math_restart_motion(&gs_math);
+            gs_precision_cal.reset();
         }
         gs_hotkey_offset=gs_target_offset;
         gs_combo_was_down=combo;
     }
 
+    // A different native pad invalidates its predecessor's bias and timing.
+    if(gs_cfg.target_stick!=GS_TARGET_MOUSE && have_pad && gs_prev_active && gs_cal_pad!=gs_target_offset) {
+        gs_math_reset(&gs_math);gs_reset_precision_clock();gs_auto.cancel();gs_prev_active=false;
+    }
     bool have_gyro=false;
     // Detect real Joy-Con/handheld right-side SixAxis ring.
     // Start sampling via the SAME game's ARUID with our independent genuine HID session.
@@ -117,7 +124,7 @@ void HidSharedMemoryEntry::Tick() {
         if(read_latest(*motion_ring,motion)) {
             if(motion.sampling_number != native_last_sample_) {
                 native_last_sample_=motion.sampling_number;
-                native_last_ms_=now;
+                if(gs_cfg.target_stick==GS_TARGET_MOUSE)native_last_ms_=now;
                 GsMotion sample{};
                 sample.timestamp_ms=now;
                 sample.wx=motion.angular_velocity.x;
@@ -128,12 +135,15 @@ void HidSharedMemoryEntry::Tick() {
                 sample.az=motion.acceleration.z;
                 sample.valid=true;
                 if(gs_cfg.source==1 || gs_cfg.source==0) {
-                    if(gs_source_used!=1) gs_math_reset(&gs_math);
-                    gs_source_used=1;
-                    gs_math_push(&gs_math,&sample);
+                    if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+                        if(gs_source_used!=1) gs_math_reset(&gs_math);
+                        gs_source_used=1;
+                        gs_math_push(&gs_math,&sample);
+                    } else if(gs_push_precision_sample(sample,1,motion.sampling_number,0,motion.delta_time,now))
+                        native_last_ms_=now;
                 }
             }
-            have_gyro=now>=native_last_ms_ && now-native_last_ms_<120;
+            have_gyro=native_last_ms_ && now>=native_last_ms_ && now-native_last_ms_<(gs_cfg.target_stick==GS_TARGET_MOUSE?120:50);
         }
     }
     (void)npad;
@@ -156,9 +166,11 @@ void HidSharedMemoryEntry::Tick() {
             sample.ay=input.raw[1];
             sample.az=input.raw[2];
             sample.valid=true;
-            if(gs_source_used!=2) gs_math_reset(&gs_math);
-            gs_source_used=2;
-            gs_math_push(&gs_math,&sample);
+            if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+                if(gs_source_used!=2) gs_math_reset(&gs_math);
+                gs_source_used=2;
+                gs_math_push(&gs_math,&sample);
+            } else gs_push_precision_sample(sample,2,input.sample,input.timestamp,0,now);
         }
     } else if(started_ && gs_cfg.source!=2) {
         PauseSensor();
@@ -166,7 +178,7 @@ void HidSharedMemoryEntry::Tick() {
 
     // Periodic calibration retains the last usable bias while collecting.
     if(!gs_active || !have_pad) {
-        gs_auto.cancel();gs_prev_active=false;
+        gs_auto.cancel();gs_precision_cal.reset();gs_prev_active=false;
     } else {
         const bool changed=!gs_prev_active || gs_cal_source!=gs_source_used || gs_cal_pad!=gs_target_offset;
         if(changed) {
@@ -175,22 +187,39 @@ void HidSharedMemoryEntry::Tick() {
                 for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=0;
                 gs_math.filtering=false;
             }
-            gs_auto.cancel();gs_cal_source=gs_source_used;gs_cal_pad=gs_target_offset;
+            gs_auto.cancel();gs_precision_cal.reset();gs_cal_source=gs_source_used;gs_cal_pad=gs_target_offset;
             if(gs_cfg.auto_calibrate || gs_cfg.target_stick==GS_TARGET_MOUSE)gs_auto.request();
         }
-        if(gs_cal_request) {gs_auto.request();gs_cal_request=false;}
+        if(gs_cal_request) {gs_auto.request();gs_precision_cal.reset();gs_cal_request=false;}
         if(gs_cfg.auto_calibrate && gs_auto.due(now))gs_auto.request();
         if(gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50) {
             const auto &v=gs_math.samples[(gs_math.next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER];
-            if(gs_auto.observe(v.timestamp_ms,v.wx,v.wy,v.wz,v.ax,v.ay,v.az)) {
+            bool calibrated=false;
+            if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+                calibrated=gs_auto.observe(v.timestamp_ms,v.wx,v.wy,v.wz,v.ax,v.ay,v.az);
+            } else if(gs_auto.pending) {
+                const u64 cursor_buttons[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
+                const auto &stick=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
+                const bool aiming=gs_cfg.cursor_enabled && (native_pad.buttons&cursor_buttons[gs_cfg.cursor_button]);
+                const bool allowed=!aiming && hypotf(stick.x,stick.y)<gs_cfg.stick_gate;
+                calibrated=gs_precision_cal.observe(v.timestamp_ms,v.sensor_dt_s,
+                    v.wx,v.wy,v.wz,v.ax,v.ay,v.az,gs_math.gyro_bias,
+                    gs_math.calibration_state==2,allowed,gs_auto.bias);
+                if(calibrated){gs_auto.pending=false;gs_auto.last_done=v.timestamp_ms;gs_auto.clear_samples();}
+            }
+            if(calibrated) {
                 for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=gs_auto.bias[k];
                 gs_math.calibration_state=2;gs_math.filtering=false;
                 gs_math.yaw_reference_valid=false;
+                gs_p_reset(&gs_math.rate_filter);
+                gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
             }
         }
+        else if(gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_precision_cal.reset();
         gs_prev_active=true;
     }
 
+    gs_math.precision_kernel=gs_cfg.target_stick!=GS_TARGET_MOUSE;
     const auto &native_stick=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
     int native_x=have_pad?native_stick.x:0;
     int native_y=have_pad?native_stick.y:0;
@@ -208,11 +237,15 @@ void HidSharedMemoryEntry::Tick() {
         // On a mode transition, discard only the old gain/filter history.
         // Preserve calibration, recent sensor samples and stick ownership.
         if(cursor_held!=gs_diag_cursor) {
-            gs_math.filtering=false;gs_math.previous_sample_ms=0;
+            // The normalized rate filter is independent of the ZL gain.
+            // Do not reset it on a button edge.
+            gs_math.filtering=false;
             gs_math.last_calc_ms=0;gs_math.smoothed_x=gs_math.smoothed_y=0;
         }
-        if(!(gs_auto.pending && gs_math.calibration_state!=2 && hypotf(native_x,native_y)<effective.stick_gate))
-            fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,&adjusted_x,&adjusted_y);
+        // The stillness candidate must not prevent aiming while ZL is held.
+        // Before the first accepted bias use zero offset; subsequent requests
+        // retain the last accepted offset while collecting a new candidate.
+        fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,&adjusted_x,&adjusted_y);
     }
     const bool was_test=gs_test_active;
     gs_test_active=gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE &&
@@ -223,6 +256,7 @@ void HidSharedMemoryEntry::Tick() {
     } else if(was_test) {
         // Restore ordinary processing on the next sample, no retained test signal.
         gs_math.filtering=false;
+        gs_p_reset(&gs_math.rate_filter);gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
     }
     gs_diag_cursor=cursor_held;
     gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;

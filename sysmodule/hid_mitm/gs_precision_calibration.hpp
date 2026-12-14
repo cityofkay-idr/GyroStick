@@ -1,0 +1,64 @@
+#pragma once
+#include "GamepadMotion.hpp"
+#include <cstdint>
+#include <cmath>
+
+// GamepadMotionHelpers v10, pinned MIT dependency. The scheduler in
+// gs_auto_calibration.hpp still controls requests; this object owns only
+// a candidate, never the live bias until a stillness window is accepted.
+// Do not copy: upstream AutoCalibration holds pointers to these members.
+class GsPrecisionCalibration {
+    GamepadMotionSettings settings{};
+    GamepadMotionHelpers::GyroCalibration data{};
+    GamepadMotionHelpers::AutoCalibration calibration{};
+    uint64_t last=0;
+    bool running=false;
+public:
+    GsPrecisionCalibration() {
+        calibration.SetSettings(&settings);
+        calibration.SetCalibrationData(&data);
+    }
+    GsPrecisionCalibration(const GsPrecisionCalibration&)=delete;
+    GsPrecisionCalibration& operator=(const GsPrecisionCalibration&)=delete;
+    void reset() {
+        calibration.Reset();data={};last=0;running=false;
+    }
+    bool observe(uint64_t stamp,float dt,float x,float y,float z,
+                 float ax,float ay,float az,const float old_bias[3],
+                 bool already_calibrated,bool allowed,float bias[3]) {
+        if(!allowed){reset();return false;}
+        if(last==stamp&&running)return false;
+        constexpr float rad_to_deg=57.29577951308232f;
+        constexpr float deg_to_rad=0.0174532925199432958f;
+        const float rx=x-old_bias[0],ry=y-old_bias[1],rz=z-old_bias[2];
+        const float rate=std::sqrt(rx*rx+ry*ry+rz*rz)*rad_to_deg;
+        const float acc=std::sqrt(ax*ax+ay*ay+az*az);
+        // A gyro+accelerometer cannot distinguish constant yaw from bias.
+        // Conservative magnitude guard and no calibration while using ZL/ST.
+        if(!std::isfinite(rate)||!std::isfinite(acc)||
+           acc<0.90f||acc>1.10f||rate>(already_calibrated?0.35f:2.0f)||
+           !std::isfinite(dt)||dt<=0||dt>0.05f){
+            reset();return false;
+        }
+        if(running && (stamp<=last || stamp-last>50))reset();
+        if(!running) {
+            data={old_bias[0]*rad_to_deg,old_bias[1]*rad_to_deg,
+                  old_bias[2]*rad_to_deg,1.0f,1};
+            calibration.Reset();
+            running=true;
+        }
+        last=stamp;
+        // Upstream algorithm expects deg/s and g, uses a 2 s stillness window
+        // and accumulates confidence before accepting. No sensor fusion yaw guess.
+        const bool changed=calibration.AddSampleStillness(
+            {x*rad_to_deg,y*rad_to_deg,z*rad_to_deg},{ax,ay,az},dt,false);
+        if(!changed||calibration.Confidence<0.95f||data.NumSamples<=0)return false;
+        const float inv=deg_to_rad/data.NumSamples;
+        const float candidate[3]={data.X*inv,data.Y*inv,data.Z*inv};
+        if(!std::isfinite(candidate[0])||!std::isfinite(candidate[1])||!std::isfinite(candidate[2])){
+            reset();return false;
+        }
+        for(unsigned i=0;i<3;i++)bias[i]=candidate[i];
+        reset();return true;
+    }
+};

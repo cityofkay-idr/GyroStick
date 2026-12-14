@@ -41,10 +41,12 @@ void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
 void gs_math_restart_motion(GsMotionMath *m) {
     if(!m)return;
     const bool calibrated=m->calibration_state==2;
+    const bool precision=m->precision_kernel;
     const float bias[3]={m->gyro_bias[0],m->gyro_bias[1],m->gyro_bias[2]};
     const float yaw_sign=m->yaw_reference_sign;
     const bool yaw_valid=m->yaw_reference_valid;
     gs_math_reset(m);
+    m->precision_kernel=precision;
     if(calibrated) {
         for(int k=0;k<3;k++)m->gyro_bias[k]=bias[k];
         m->calibration_state=2;
@@ -55,6 +57,7 @@ void gs_math_restart_motion(GsMotionMath *m) {
 void gs_math_request_calibration(GsMotionMath *m) {
     if(!m)return;
     m->calibration_state=1;
+    gs_p_reset(&m->rate_filter);
     m->calibration_samples=0;
     m->calibration_first_ms=0;
     m->calibration_sum[0]=m->calibration_sum[1]=m->calibration_sum[2]=0;
@@ -113,7 +116,8 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
             m->gravity_norm=magnitude;
             m->gravity_valid=true;
         } else {
-            const float delta=(float)(v->timestamp_ms-prev_ms)/1000.0f;
+            const float delta=m->precision_kernel && v->sensor_dt_s>0 && v->sensor_dt_s<=0.05f?
+                v->sensor_dt_s:(float)(v->timestamp_ms-prev_ms)/1000.0f;
             const int steps=(int)ceilf(delta/0.02f);
             const float subdt=delta/(float)(steps>0?steps:1);
             for(int n=0;n<steps;n++) {
@@ -193,6 +197,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         if(!released) {
             // Only the original stick operates. Gyro is not calculated or mixed.
             m->mode=physical_mag>release?1U:2U;
+            if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
+            m->precision_accel=0;
             m->filtering=false;
             m->smoothed_x=m->smoothed_y=0;
             m->last_calc_ms=0;
@@ -217,7 +223,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
                 const float scale=mag>0.000001f?t*32767.0f/mag:0;
                 sx*=scale;sy*=scale;
                 shape_micro(&sx,&sy,config->st_micro_pct,20);
-                compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
+                if(m->precision_kernel)gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
+                else compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
             }
             m->last_pre_x=sx;m->last_pre_y=sy;
             *ox=clamp_stick(sx);*oy=clamp_stick(sy);
@@ -244,8 +251,11 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     // After the stick is released, only gyroscope commands the output.
     // Tiny stick noise below takeover threshold is intentionally ignored.
-    if(!m->count || now<m->latest_ms || now-m->latest_ms>120) {
+    const uint64_t freshness_ms=m->precision_kernel?50:120;
+    if(!m->count || now<m->latest_ms || now-m->latest_ms>freshness_ms) {
         m->mode=0;
+        if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
+        m->precision_accel=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
         m->lateral_filtered=m->lateral_filtered_y=0;
@@ -264,8 +274,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             break;
         }
     }
-    if(!sample || target-sample->timestamp_ms>120) {
+    if(!sample || target-sample->timestamp_ms>freshness_ms) {
         m->mode=0;
+        if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
+        m->precision_accel=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
         m->lateral_filtered=m->lateral_filtered_y=0;
@@ -318,71 +330,108 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         x=x0-yx*y0;
         y=y0-xy*x0;
     }
-    const float mag=hypotf(x,y);
-    m->last_input_mrad=mag*1000.0f;
-    const float dead=(float)config->deadzone_mrad/1000.0f;
-    // Sensor threshold in rad/s. The output game threshold is separate.
-    if(mag<=dead || mag<=0.000001f) {
-        x=y=0;
-    } else {
-        // Fixed noise treatment, independent of sensitivity settings.
-        // Preserve the mouse rate path; stick precision starts at zero.
-        const float scale=(mag-(config->target_stick==GS_TARGET_MOUSE?0.5f*dead:dead))/mag;
-        x*=scale;
-        y*=scale;
-    }
-
-    float boost=1.0f;
-    if(m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms) {
-        const float dt=(float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f;
-        if(dt>0.004f && dt<0.25f) {
-            const float da=hypotf(x-m->previous_x,y-m->previous_y)/dt;
-            boost+=((float)config->accel_boost/100.0f)*clamp(da/12.0f,0.0f,1.0f);
+    if(m->precision_kernel && config->target_stick!=GS_TARGET_MOUSE) {
+        // Filter actual angular velocity once per sensor report, before
+        // applying the noise threshold, gain or game response.
+        m->last_input_mrad=hypotf(x,y)*1000.0f;
+        const float dt=sample->sensor_dt_s>0?sample->sensor_dt_s:
+            m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms?
+            (float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f:0.005f;
+        gs_p_filter(&m->rate_filter,sample->timestamp_ms,dt,
+                    config->smoothing_ms/1000.0f,5.0f*GS_RAD_PER_DEG,&x,&y);
+        const float mag=hypotf(x,y);
+        const float dead=config->deadzone_mrad/1000.0f;
+        gs_p_cutoff(&x,&y,dead,dead*2.0f);
+        if(sample->timestamp_ms!=m->previous_sample_ms) {
+            m->precision_accel=m->previous_sample_ms && dt>0 && dt<=0.05f?
+                gs_p_clamp(hypotf(x-m->previous_x,y-m->previous_y)/(dt*12.0f*GS_TAU),0,1):0;
+            m->previous_x=x;m->previous_y=y;m->previous_sample_ms=sample->timestamp_ms;
         }
-    }
-    m->previous_x=x;
-    m->previous_y=y;
-    m->previous_sample_ms=sample->timestamp_ms;
-
-    const float angular_speed=hypotf(horizontal,wx);
-    const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
-    boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
-    // Blend actual angular-rate gains before output compensation.
-    // Transition is measured in degrees/s, not % of stick output.
-    float gx=(float)config->sense_x,gy=(float)config->sense_y;
-    if(config->target_stick!=GS_TARGET_MOUSE && config->slow_gain) {
-        const float transition=(float)config->slow_transition_deg*0.01745329252f;
-        const float q=clamp((mag-dead)/maxf(0.000001f,transition-dead),0.0f,1.0f);
-        const float blend=q*q*(3.0f-2.0f*q);
-        const float sx=minf(gx,(float)config->slow_gain),sy=minf(gy,(float)config->slow_gain);
-        gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
-    }
-    const float vx=x*gx*boost;
-    const float vy=y*gy*boost;
-    const float speed=hypotf(x,y);
-
-    // Adapt smoothing to use much less delay at the speeds needed for
-    // pixel-precise aim. At rest, STOP immediately: no EMA afterglow.
-    // Output anti-deadzone MUST be applied AFTER filtering, because fading
-    // the minimum output itself would put it back inside a game's deadzone.
-    if(speed<=0.000001f) {
-        m->smoothed_x=m->smoothed_y=0;
-        m->filtering=false;
+        // Temporary runtime conversion of the old gain scale only.
+        // Keep settings.bin/profile fields unchanged; full migration later.
+        float gx=config->sense_x/GS_TAU,gy=config->sense_y/GS_TAU;
+        if(config->slow_gain) {
+            const float transition=config->slow_transition_deg*GS_RAD_PER_DEG;
+            const float q=gs_p_clamp((mag-dead)/fmaxf(1e-6f,transition-dead),0,1);
+            const float blend=q*q*(3-2*q);
+            const float sx=fminf(gx,(float)config->slow_gain),sy=fminf(gy,(float)config->slow_gain);
+            gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
+        }
+        // The historical speed curve used raw turns/s. Keep those breakpoints
+        // for now rather than silently multiplying acceleration by 2*pi.
+        const float fast=gs_p_clamp((mag/GS_TAU-0.10f)/0.75f,0,1.5f);
+        const float boost=(1+config->accel_boost/100.0f*m->precision_accel)*
+                          (1+config->gyro_speed_curve_pct/100.0f*fast);
+        m->smoothed_x=x*gx*boost;m->smoothed_y=y*gy*boost;
+        m->filtering=true;m->last_calc_ms=now;
     } else {
-        if(!m->filtering || config->smoothing_ms==0) {
-            m->smoothed_x=vx;
-            m->smoothed_y=vy;
-            m->filtering=true;
+        const float mag=hypotf(x,y);
+        m->last_input_mrad=mag*1000.0f;
+        const float dead=(float)config->deadzone_mrad/1000.0f;
+        // Sensor threshold in rad/s. The output game threshold is separate.
+        if(mag<=dead || mag<=0.000001f) {
+            x=y=0;
         } else {
-            const uint64_t dt=now>=m->last_calc_ms?now-m->last_calc_ms:0;
-            float tau=(float)config->smoothing_ms;
-            if(angular_speed<0.05f) tau=minf(tau,8.0f);
-            const float alpha=clamp(1.0f-expf(-(float)dt/tau),0.0f,1.0f);
-            m->smoothed_x+=(vx-m->smoothed_x)*alpha;
-            m->smoothed_y+=(vy-m->smoothed_y)*alpha;
+            // Fixed noise treatment, independent of sensitivity settings.
+            // Preserve the mouse rate path; stick precision starts at zero.
+            const float scale=(mag-(config->target_stick==GS_TARGET_MOUSE?0.5f*dead:dead))/mag;
+            x*=scale;
+            y*=scale;
         }
+
+        float boost=1.0f;
+        if(m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms) {
+            const float dt=(float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f;
+            if(dt>0.004f && dt<0.25f) {
+                const float da=hypotf(x-m->previous_x,y-m->previous_y)/dt;
+                boost+=((float)config->accel_boost/100.0f)*clamp(da/12.0f,0.0f,1.0f);
+            }
+        }
+        m->previous_x=x;
+        m->previous_y=y;
+        m->previous_sample_ms=sample->timestamp_ms;
+
+        const float angular_speed=hypotf(horizontal,wx);
+        const float fast=clamp((angular_speed-0.10f)/0.75f,0.0f,1.50f);
+        boost*=1.0f+((float)config->gyro_speed_curve_pct/100.0f)*fast;
+        // Blend actual angular-rate gains before output compensation.
+        // Transition is measured in degrees/s, not % of stick output.
+        float gx=(float)config->sense_x,gy=(float)config->sense_y;
+        if(config->target_stick!=GS_TARGET_MOUSE && config->slow_gain) {
+            const float transition=(float)config->slow_transition_deg*0.01745329252f;
+            const float q=clamp((mag-dead)/maxf(0.000001f,transition-dead),0.0f,1.0f);
+            const float blend=q*q*(3.0f-2.0f*q);
+            const float sx=minf(gx,(float)config->slow_gain),sy=minf(gy,(float)config->slow_gain);
+            gx=sx+(gx-sx)*blend;gy=sy+(gy-sy)*blend;
+        }
+        const float vx=x*gx*boost;
+        const float vy=y*gy*boost;
+        const float speed=hypotf(x,y);
+
+        // Adapt smoothing to use much less delay at the speeds needed for
+        // pixel-precise aim. At rest, STOP immediately: no EMA afterglow.
+        // Output anti-deadzone MUST be applied AFTER filtering, because fading
+        // the minimum output itself would put it back inside a game's deadzone.
+        if(speed<=0.000001f) {
+            m->smoothed_x=m->smoothed_y=0;
+            m->filtering=false;
+        } else {
+            if(!m->filtering || config->smoothing_ms==0) {
+                m->smoothed_x=vx;
+                m->smoothed_y=vy;
+                m->filtering=true;
+            } else {
+                const uint64_t dt=now>=m->last_calc_ms?now-m->last_calc_ms:0;
+                float tau=(float)config->smoothing_ms;
+                if(angular_speed<0.05f) tau=minf(tau,8.0f);
+                const float alpha=clamp(1.0f-expf(-(float)dt/tau),0.0f,1.0f);
+                m->smoothed_x+=(vx-m->smoothed_x)*alpha;
+                m->smoothed_y+=(vy-m->smoothed_y)*alpha;
+            }
+        }
+        m->last_calc_ms=now;
+
     }
-    m->last_calc_ms=now;
 
     // Two independent accelerometer-based translation *gestures*.
     // A 6-axis IMU can detect acceleration and approximate short velocity
@@ -483,7 +532,8 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     float output_y=m->smoothed_y+m->lateral_filtered_y;
     m->last_pre_x=output_x;
     m->last_pre_y=output_y;
-    compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
+    if(m->precision_kernel)gs_p_compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
+    else compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
     // Gyro/gesture mode is exclusive. Never mix with physical stick.
     *ox=clamp_stick(output_x);
     *oy=clamp_stick(output_y);

@@ -37,6 +37,10 @@ bool gs_mouse_native_connected=false;
 u32 gs_mouse_source=0;
 size_t gs_mouse_pad=GS_NO_PAD_RING;
 GsAutoCalibration gs_auto{};
+GsPrecisionCalibration gs_precision_cal;
+u64 gs_precision_seq=0,gs_precision_ns=0,gs_precision_wall=0;
+u32 gs_precision_source=0;
+bool gs_precision_seen=false;
 bool gs_cal_request=false,gs_prev_active=false;
 u32 gs_cal_source=0;
 size_t gs_cal_pad=GS_NO_PAD_RING;
@@ -75,6 +79,51 @@ bool gs_publish_mouse(u64 now) {
     return ok;
 }
 
+void gs_reset_precision_clock() {
+    gs_precision_seen=false;gs_precision_source=0;
+    gs_precision_seq=gs_precision_ns=gs_precision_wall=0;
+    gs_precision_cal.reset();
+}
+bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u64 interval_ns,u64 now) {
+    // No unit conversion in the original mouse path.
+    sample.wx*=GS_TAU;sample.wy*=GS_TAU;sample.wz*=GS_TAU;
+    if(!std::isfinite(sample.wx)||!std::isfinite(sample.wy)||!std::isfinite(sample.wz)||
+       !std::isfinite(sample.ax)||!std::isfinite(sample.ay)||!std::isfinite(sample.az)||
+       fabsf(sample.wx)>40||fabsf(sample.wy)>40||fabsf(sample.wz)>40)return false;
+    const bool same=gs_precision_seen && gs_precision_source==source;
+    if(same && seq==gs_precision_seq)return false;
+    const bool restart=!same || seq<gs_precision_seq ||
+                       (stamp_ns && gs_precision_ns && stamp_ns<=gs_precision_ns);
+    const bool gap=same && !restart && (seq-gs_precision_seq>1 || now<gs_precision_wall || now-gs_precision_wall>50);
+    if(restart) {
+        gs_math_reset(&gs_math);
+        gs_precision_cal.reset();
+        gs_auto.cancel();gs_prev_active=false;
+    } else if(gap) {
+        gs_p_reset(&gs_math.rate_filter);
+        gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
+        gs_precision_cal.reset();
+    }
+    gs_math.precision_kernel=true;
+    // Native report interval in ns; SevenSix has its own absolute timestamp.
+    // Do not fill lost samples with repeated values. Keep wall clock only for
+    // freshness checks and a bounded fallback when hardware interval is absent.
+    float dt=0;
+    if(!restart && stamp_ns && gs_precision_ns && stamp_ns>gs_precision_ns)
+        dt=float(stamp_ns-gs_precision_ns)*1e-9f;
+    else if(interval_ns)dt=float(interval_ns)*1e-9f;
+    if(!std::isfinite(dt)||dt<=0||dt>0.05f) {
+        if(!restart && !gap && now>gs_precision_wall && now-gs_precision_wall<=50)
+            dt=float(now-gs_precision_wall)*0.001f;
+        else dt=0.005f;
+    }
+    sample.sensor_dt_s=dt;
+    if(!gs_math_push(&gs_math,&sample))return false;
+    gs_precision_seen=true;gs_precision_source=source;
+    gs_precision_seq=seq;gs_precision_ns=stamp_ns;gs_precision_wall=now;
+    gs_source_used=source;
+    return true;
+}
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
        now_ms-gs_cfg_loaded_ms<300) return;
@@ -106,7 +155,9 @@ void gs_load_settings(u64 now_ms) {
        input.calibrate_nonce!=gs_cfg.calibrate_nonce) {
         const bool request=!first_load &&
             input.calibrate_nonce!=gs_cfg.calibrate_nonce;
-        const bool preserve=!first_load && input.source==gs_cfg.source;
+        const bool same_units=(input.target_stick==GS_TARGET_MOUSE)==(gs_cfg.target_stick==GS_TARGET_MOUSE);
+        const bool preserve=!first_load && input.source==gs_cfg.source && same_units;
+        if(!same_units || input.source!=gs_cfg.source){gs_reset_precision_clock();gs_auto.cancel();gs_prev_active=false;}
         const float biases[3]={
             gs_math.gyro_bias[0],gs_math.gyro_bias[1],gs_math.gyro_bias[2]
         };
@@ -128,6 +179,7 @@ void gs_load_settings(u64 now_ms) {
         // Never auto-enable a new boot from saved settings.
         gs_active=!first_load && input.active;
         gs_math_reset(&gs_math);
+        gs_math.precision_kernel=input.target_stick!=GS_TARGET_MOUSE;
         if(preserve) {
             for(unsigned i=0;i<3;i++)gs_math.gyro_bias[i]=biases[i];
             gs_math.calibration_state=calib_state==1?0:calib_state;

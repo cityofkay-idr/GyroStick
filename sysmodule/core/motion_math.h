@@ -1,6 +1,7 @@
 #ifndef GYROSTICK_MOTION_MATH_H
 #define GYROSTICK_MOTION_MATH_H
 #include "gyro_config.h"
+#include "precision_math.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -12,6 +13,7 @@ typedef struct {
     bool valid;
     float linear_g[3];  // gravity-corrected acceleration captured at same timestamp
     bool linear_valid;
+    float sensor_dt_s; // actual sensor interval, zero if unknown; freshness uses timestamp_ms
 } GsMotion;
 
 typedef struct {
@@ -46,6 +48,9 @@ typedef struct {
     float last_input_mrad;
     float last_output_radius;
     float last_pre_x,last_pre_y; // combined gyro+gesture before game AD
+    bool precision_kernel; // device stick path only; legacy mouse path unchanged
+    GsRateFilter rate_filter;
+    float precision_accel; // cached for repeated HID reads of one sample
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);

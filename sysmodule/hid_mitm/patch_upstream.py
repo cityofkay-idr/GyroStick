@@ -75,6 +75,7 @@ replace("source/bridge.cpp", '#include "ring.hpp"',
 #include "gs_stick_target.hpp"
 #include "gs_mouse.hpp"
 #include "gs_auto_calibration.hpp"
+#include "gs_precision_calibration.hpp"
 extern "C" {
 #include "gyrostick_config.h"
 #include "gyrostick_motion_math.h"
@@ -167,6 +168,11 @@ for filename,relative in {
     "gs_stick_target.hpp": "hid_mitm/gs_stick_target.hpp",
     "gs_mouse.hpp": "hid_mitm/gs_mouse.hpp",
     "gs_auto_calibration.hpp": "hid_mitm/gs_auto_calibration.hpp",
+    "gs_precision_calibration.hpp": "hid_mitm/gs_precision_calibration.hpp",
+    "GamepadMotion.hpp": "hid_mitm/GamepadMotion.hpp",
+    "GamepadMotion.LICENSE": "hid_mitm/GamepadMotion.LICENSE",
+    "precision_math.h": "core/precision_math.h",
+    "JoyShockMapper.LICENSE": "core/JoyShockMapper.LICENSE",
     "gs_hook_tick.inc": "hid_mitm/gs_hook_tick.inc",
 }.items():
     (source/filename).write_bytes((project/relative).read_bytes())
