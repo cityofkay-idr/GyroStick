@@ -61,7 +61,7 @@ void HidSharedMemoryEntry::Tick() {
     }
 
     // A different native pad invalidates its predecessor's bias and timing.
-    if(gs_cfg.target_stick!=GS_TARGET_MOUSE && have_pad && gs_prev_active && gs_cal_pad!=gs_target_offset) {
+    if(gs_cfg.target_stick!=GS_TARGET_MOUSE && have_pad && gs_cal_pad!=GS_NO_PAD_RING && gs_cal_pad!=gs_target_offset) {
         gs_math_reset(&gs_math);gs_reset_precision_clock();gs_auto.cancel();gs_prev_active=false;
     }
     bool have_gyro=false;
@@ -216,7 +216,7 @@ void HidSharedMemoryEntry::Tick() {
                 gs_precision_request.start(now,false);gs_auto.request();
             }
         }
-        if(gs_cal_request) {
+        if(gs_cal_request && (gs_cfg.target_stick==GS_TARGET_MOUSE || gs_math.count)) {
             if(gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_precision_request.start(now,true);
             gs_auto.request();gs_precision_cal.reset();gs_cal_request=false;
         }
