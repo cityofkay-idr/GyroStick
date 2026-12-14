@@ -5,12 +5,75 @@ GyroStickSettings gs_cfg=gs_default_settings();
 GsMotionMath gs_math{};
 bool gs_active=false;
 bool gs_combo_was_down=false;
+constexpr size_t GS_NO_PAD_RING=static_cast<size_t>(-1);
+size_t gs_target_offset=GS_NO_PAD_RING;
+size_t gs_hotkey_offset=GS_NO_PAD_RING;
 bool gs_patch_enabled=false;
 s32 gs_delta_x=0, gs_delta_y=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
 u32 gs_source_used=0,gs_last_status_counter=0;
+GsDiagPoint gs_trace[GS_DIAG_POINTS]{};
+u32 gs_trace_count=0,gs_trace_next=0,gs_diag_sequence=0;
+u64 gs_trace_armed_ms=0,gs_trace_start_ms=0,gs_trace_last_ms=0;
+u32 gs_trace_mode=0,gs_trace_peak_radius=0;
+bool gs_trace_armed=false;
+bool gs_diag_cursor=false,gs_test_active=false;
+u64 gs_test_read_ms=0;
+GsTestCommand gs_test{};
+void gs_read_test(u64 now) {
+    if(gs_test_read_ms && now-gs_test_read_ms<100)return;
+    gs_test_read_ms=now;
+    FILE *f=fopen(GS_TEST_PATH,"rb");if(!f){gs_test={};return;}
+    GsTestCommand v{};const bool ok=fread(&v,1,sizeof(v),f)==sizeof(v);fclose(f);
+    if(ok&&gs_validate_test(&v,static_cast<u32>(now)))gs_test=v;
+}
+GyroStickStatus gs_live{};
+GsMouseMotion gs_mouse_motion{};
+bool gs_mouse_virtual=false;
+u64 gs_mouse_mask=0;
+bool gs_mouse_native_connected=false;
+u32 gs_mouse_source=0;
+size_t gs_mouse_pad=GS_NO_PAD_RING;
+GsAutoCalibration gs_auto{};
+bool gs_cal_request=false,gs_prev_active=false;
+u32 gs_cal_source=0;
+size_t gs_cal_pad=GS_NO_PAD_RING;
+u64 gs_mouse_activate_ms=0;
+bool gs_mouse_activated=false;
+GsMouseTransport gs_mouse_transport{};
+Result gs_mouse_result=0,gs_mouse_activation_result=0;
+struct GsHiddbgApi {
+    Result open(){return hiddbgInitialize();}
+    void close(){hiddbgExit();}
+    Result unset(){return hiddbgUnsetMouseAutoPilotState();}
+    Result set(const GsMouseMotion &m) {
+        HiddbgMouseAutoPilotState state{};
+        state.x=m.x;state.y=m.y;state.delta_x=m.dx;state.delta_y=m.dy;
+        state.buttons=(m.right?HidMouseButton_Right:0)|(m.left?HidMouseButton_Left:0);
+        state.attributes=HidMouseAttribute_IsConnected;
+        return hiddbgSetMouseAutoPilotState(&state);
+    }
+    void neutral() {
+        GsMouseMotion m=gs_mouse_motion;m.reset();
+        set(m);
+    }
+};
+GsHiddbgApi gs_hiddbg{};
+void gs_release_mouse() {
+    gs_mouse_mask=0;gs_mouse_virtual=false;gs_mouse_motion.reset();
+    if(gs_mouse_transport.opened) {
+        gs_mouse_transport.release(gs_hiddbg);
+        gs_mouse_result=gs_mouse_transport.result;
+    }
+}
+bool gs_publish_mouse(u64 now) {
+    const bool ok=gs_mouse_transport.send(gs_hiddbg,now,gs_mouse_motion);
+    gs_mouse_result=gs_mouse_transport.result;
+    if(!ok)gs_mouse_motion.reset();
+    return ok;
+}
 
 void gs_load_settings(u64 now_ms) {
     if(gs_cfg_loaded_ms && now_ms>=gs_cfg_loaded_ms &&
@@ -26,7 +89,15 @@ void gs_load_settings(u64 now_ms) {
     if(!(bytes==sizeof(input)&&gs_validate_settings(&input))) {
         // Upgrade validated v4 settings in RAM; user's sensitivities survive.
         GyroStickSettings converted{};
-        if(!gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted))
+        if(!(gs_upgrade_v12_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v11_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v10_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v9_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v8_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v7_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v6_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v5_settings(&input,static_cast<u32>(bytes),&converted) ||
+             gs_upgrade_v4_settings(&input,static_cast<u32>(bytes),&converted)))
             return;
         input=converted;
     }
@@ -41,6 +112,16 @@ void gs_load_settings(u64 now_ms) {
         const u32 calib_state=gs_math.calibration_state;
         const bool yaw_valid=gs_math.yaw_reference_valid;
         const float yaw_sign=gs_math.yaw_reference_sign;
+        if(input.target_stick!=gs_cfg.target_stick) {
+            gs_trace_count=gs_trace_next=gs_trace_mode=gs_trace_peak_radius=0;
+            gs_trace_armed=false;
+            gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
+        }
+        // Reset mouse latches on setting changes, without changing the HID sequence.
+        if(input.target_stick!=gs_cfg.target_stick || input.mouse_button!=gs_cfg.mouse_button ||
+           input.mouse_left_button!=gs_cfg.mouse_left_button ||
+           input.mouse_toggle!=gs_cfg.mouse_toggle || input.source!=gs_cfg.source ||
+           input.active!=gs_cfg.active) gs_mouse_motion.reset();
         gs_loaded_generation=input.generation;
         gs_cfg=input;
         // Never auto-enable a new boot from saved settings.
@@ -52,25 +133,73 @@ void gs_load_settings(u64 now_ms) {
             gs_math.yaw_reference_sign=yaw_sign;
             gs_math.yaw_reference_valid=yaw_valid;
         }
-        if(request)gs_math_request_calibration(&gs_math);
+        if(request)gs_cal_request=true;
     }
+}
+// One fixed capture per enable: arm for 3 seconds, then capture 48 samples
+// at 100 ms intervals starting with deliberate stick/gyro output. Freeze until rearmed.
+void gs_record_stick_trace(u64 now_ms,u32 mode,int x,int y) {
+    if(!gs_cfg.diagnostics_on) {
+        gs_trace_count=gs_trace_next=0;
+        gs_trace_armed_ms=gs_trace_start_ms=gs_trace_last_ms=0;
+        gs_trace_mode=gs_trace_peak_radius=0;
+        gs_trace_armed=false;
+        return;
+    }
+    if(gs_trace_count>=GS_DIAG_POINTS || !gs_active)return;
+    if(!gs_trace_armed) {
+        gs_trace_armed=true;
+        gs_trace_armed_ms=now_ms;
+    }
+    if(now_ms-gs_trace_armed_ms<3000)return;
+    if(!gs_trace_count) {
+        if((mode!=1 && mode!=3) || (abs(x)<800 && abs(y)<800))return;
+        gs_trace_start_ms=now_ms;
+        gs_trace_mode=mode==1?1:gs_diag_cursor?3:2;
+    }
+    if(mode!=1 && mode!=3)x=y=0;
+    const u32 peak=static_cast<u32>(std::min(32767.0f,hypotf(static_cast<float>(x),static_cast<float>(y))));
+    if(peak>gs_trace_peak_radius)gs_trace_peak_radius=peak;
+    if(gs_trace_count && now_ms-gs_trace_last_ms<100)return;
+    gs_trace_last_ms=now_ms;
+    const auto clamp16=[](float f)->int16_t {
+        if(f>32767.0f)f=32767.0f;
+        if(f<(-32767.0f))f=-32767.0f;
+        return static_cast<int16_t>(f);
+    };
+    gs_trace[gs_trace_count]={
+        clamp16(mode==3?gs_math.last_pre_x:static_cast<float>(x)),
+        clamp16(mode==3?gs_math.last_pre_y:static_cast<float>(y)),
+        clamp16(static_cast<float>(x)),clamp16(static_cast<float>(y))
+    };
+    gs_trace_count++;
+    gs_trace_next=gs_trace_count%GS_DIAG_POINTS;
+    gs_diag_sequence++;
 }
 void gs_write_status(u64 now_ms) {
     if(gs_status_written_ms && now_ms>=gs_status_written_ms &&
-       now_ms-gs_status_written_ms<1000) return;
+       now_ms-gs_status_written_ms<(gs_test_active?100U:(gs_cfg.diagnostics_on||gs_cfg.hud_stick)?250U:1000U)) return;
     gs_status_written_ms=now_ms;
-    GyroStickStatus s{};
-    s.magic=GS_CONFIG_MAGIC;s.version=GS_CONFIG_VERSION;
+    GyroStickStatus s=gs_live;
+    s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
     s.active=gs_active;
     s.source_used=gs_source_used;
-    s.fresh=gs_patch_enabled;
+    s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_patch_enabled;
     s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
-    s.calibration_state=gs_math.calibration_state;
+    s.calibration_state=gs_auto.pending?1:gs_math.calibration_state;
     s.gyro_mrad=static_cast<u32>(gs_math.last_input_mrad>40000.0f
         ?40000:gs_math.last_input_mrad<0?0:gs_math.last_input_mrad+0.5f);
     s.virtual_radius=static_cast<u32>(gs_math.last_output_radius>32767.0f
         ?32767:gs_math.last_output_radius<0?0:gs_math.last_output_radius+0.5f);
+    s.trace_count=gs_cfg.diagnostics_on?gs_trace_count:0;
+    s.trace_next=gs_trace_next;
+    s.diag_sequence=gs_diag_sequence;
+    s.cursor_held=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_motion.right:gs_diag_cursor;
+    s.trace_mode=gs_trace_mode;
+    s.trace_peak_radius=gs_trace_peak_radius;
+    if(gs_cfg.diagnostics_on)
+        memcpy(s.trace,gs_trace,sizeof(gs_trace));
     gs_seal_status(&s);
     // The root config directory may not exist on a fresh installation.
     // Creating only its child silently fails with ENOENT, leaving Tesla
@@ -80,12 +209,16 @@ void gs_write_status(u64 now_ms) {
     FILE *f=fopen(GS_STATUS_PATH,"wb");
     if(f){fwrite(&s,1,sizeof(s),f);fclose(f);}
 }
-static s32 gs_clamp(s64 x) {
-    return static_cast<s32>(x>32767?32767:x<(-32767)?(-32767):x);
-}
 void gs_patch_state(void *state,void *) {
     auto *pad=static_cast<HidNpadCommonState *>(state);
     if(!(pad->attributes&HidNpadAttribute_IsConnected)) return;
-    pad->analog_stick_r.x=gs_clamp(static_cast<s64>(pad->analog_stick_r.x)+gs_delta_x);
-    pad->analog_stick_r.y=gs_clamp(static_cast<s64>(pad->analog_stick_r.y)+gs_delta_y);
+    if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+        // Only the assigned shoulder button is repurposed, never Plus or Minus.
+        pad->buttons &= ~gs_mouse_mask;
+    } else if(gs_test_active) {
+        auto &stick=gs_selected_stick(*pad,gs_cfg.target_stick==GS_STICK_LEFT);
+        stick.x=static_cast<s32>(gs_test.value);stick.y=0;
+        // Navigation of the test overlay must not operate the game; ZL remains native.
+        pad->buttons &= ~(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A|HidNpadButton_B);
+    } else gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }

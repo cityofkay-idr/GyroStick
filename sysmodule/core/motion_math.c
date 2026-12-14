@@ -9,6 +9,34 @@ static float clamp(float x,float a,float b){return minf(b,maxf(a,x));}
 static int32_t clamp_stick(float v) {
     return (int32_t)lroundf(clamp(v,-32767.0f,32767.0f));
 }
+// C1 continuous micro curve, identity above the configured range.
+static float micro_curve(float t,uint32_t percent,uint32_t range) {
+    const float k=range/100.0f;
+    if(percent==100 || t>=k || t<=0)return t;
+    const float u=1.0f-t/k;
+    return t*(1.0f-(1.0f-percent/100.0f)*u*u);
+}
+static void shape_micro(float *x,float *y,uint32_t percent,uint32_t range) {
+    const float mag=hypotf(*x,*y);
+    if(mag>0.000001f && percent!=100) {
+        const float t=mag/32767.0f,scale=micro_curve(t,percent,range)/t;
+        *x*=scale;*y*=scale;
+    }
+}
+// One mapping for GS/ST. A zero input is always zero, both signs symmetric.
+static void compensate(float *x,float *y,uint32_t ad,uint32_t buffer,uint32_t shape) {
+    if(!ad)return;
+    const float mag=hypotf(*x,*y);
+    if(mag<=0.000001f)return;
+    const float floor=minf(32600.0f,(float)ad+buffer);
+    if(!shape) {
+        const float mapped=floor+(32767.0f-floor)*clamp(mag/32767.0f,0,1);
+        *x*=mapped/mag;*y*=mapped/mag;
+    } else {
+        if(fabsf(*x)>0.000001f)*x=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*x)/32767.0f,0,1),*x);
+        if(fabsf(*y)>0.000001f)*y=copysignf(floor+(32767.0f-floor)*clamp(fabsf(*y)/32767.0f,0,1),*y);
+    }
+}
 void gs_math_reset(GsMotionMath *m) {if(m) memset(m,0,sizeof(*m));}
 void gs_math_restart_motion(GsMotionMath *m) {
     if(!m)return;
@@ -113,6 +141,18 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
             m->gravity_norm+=(magnitude-m->gravity_norm)*gravity_alpha;
         }
     }
+    // Save linear acceleration against the matching sample timestamp,
+    // instead of using the latest gravity estimate for an older delayed frame.
+    GsMotion *stored=&m->samples[(m->next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER];
+    if(m->gravity_valid && m->gravity_norm>0.15f) {
+        const float inv=1.0f/m->gravity_norm;
+        for(unsigned axis=0;axis<3;axis++)
+            stored->linear_g[axis]=(acc[axis]-m->gravity_ref[axis])*inv;
+        stored->linear_valid=true;
+    } else {
+        memset(stored->linear_g,0,sizeof(stored->linear_g));
+        stored->linear_valid=false;
+    }
     m->latest_ms=v->timestamp_ms;
     return true;
 }
@@ -159,9 +199,28 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->previous_sample_ms=0;
             m->lateral_filtered=0;
             m->lateral_last_calc_ms=0;
+            m->lateral_filtered_y=0;
+            m->lateral_last_calc_y_ms=0;
+            m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+            m->lateral_last_sample_ms=0;
             const float gain=(float)config->stick_gain_pct/100.0f;
-            *ox=clamp_stick((float)px*gain);
-            *oy=clamp_stick((float)py*gain);
+            float sx=(float)px*gain,sy=(float)py*gain;
+            const uint32_t ad=config->st_sync?config->anti_deadzone:config->st_anti_deadzone;
+            const uint32_t shape=config->st_sync?config->deadzone_shape:config->st_shape;
+            if(ad || config->st_micro_pct!=100) {
+                // At the engage threshold start at the common floor, not
+                // at the full physical offset. Hysteresis retains minimum
+                // output until release; the optional release pause is neutral.
+                const float mag=hypotf((float)px,(float)py);
+                const float t=mag>release?maxf(1.0f/32767.0f,
+                    clamp((mag-engage)/(32767.0f-engage),0,1)):0;
+                const float scale=mag>0.000001f?t*32767.0f/mag:0;
+                sx*=scale;sy*=scale;
+                shape_micro(&sx,&sy,config->st_micro_pct,20);
+                compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
+            }
+            m->last_pre_x=sx;m->last_pre_y=sy;
+            *ox=clamp_stick(sx);*oy=clamp_stick(sy);
             m->last_output_radius=hypotf((float)*ox,(float)*oy);
             return true; // physical stick speed works without any gyro stream
         }
@@ -170,8 +229,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->filtering=false; // no stale velocity / EMA tail from before stick use
         m->last_calc_ms=0;
         m->previous_sample_ms=0;
-        m->lateral_filtered=0;
-        m->lateral_last_calc_ms=0;
+        m->lateral_filtered=m->lateral_filtered_y=0;
+        m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
+        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+        m->lateral_last_sample_ms=0;
     }
     // Calibration is a stationary gyro-bias measurement, not a home-position
     // angle: angular velocity has no absolute reference to re-center.
@@ -187,7 +248,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->mode=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
-        m->lateral_filtered=0;
+        m->lateral_filtered=m->lateral_filtered_y=0;
+        m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
+        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+        m->lateral_last_sample_ms=0;
         return false; // no gyro: keep native physical input as fail-safe
     }
     const uint64_t target=now>=config->delay_ms?now-config->delay_ms:0;
@@ -204,7 +268,10 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->mode=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
-        m->lateral_filtered=0;
+        m->lateral_filtered=m->lateral_filtered_y=0;
+        m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
+        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+        m->lateral_last_sample_ms=0;
         return false;
     }
     // Gyro rates in rad/s. Accelerometer is measured but not integrated
@@ -239,6 +306,18 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     float x=horizontal*(config->invert_x?-1.0f:1.0f);
     float y=wx*(config->invert_y?-1.0f:1.0f);
+    if(config->cross_enabled) {
+        // Independent linear cross-axis compensation. Always use originals
+        // for BOTH corrections (no order-dependent feedback), and never
+        // apply the correction to accelerator/gesture inputs.
+        // User calibration: sweep strictly X, adjust X->Y until Y stays
+        // near zero; then repeat strictly Y for Y->X.
+        const float x0=x,y0=y;
+        const float xy=((int)config->cross_x_to_y-100)/100.0f;
+        const float yx=((int)config->cross_y_to_x-100)/100.0f;
+        x=x0-yx*y0;
+        y=y0-xy*x0;
+    }
     const float mag=hypotf(x,y);
     m->last_input_mrad=mag*1000.0f;
     const float dead=(float)config->deadzone_mrad/1000.0f;
@@ -248,7 +327,9 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     } else {
         // Only half of the noise gate is deducted after recognition. The old
         // code deducted the whole threshold and lost sub-degree aim again.
-        const float scale=(mag-0.5f*dead)/mag;
+        // Precision mode removes the full noise threshold; legacy linear
+        // profiles and mouse retain their tested response.
+        const float scale=(mag-(config->gs_micro_pct<100 && config->target_stick!=GS_TARGET_MOUSE?dead:0.5f*dead))/mag;
         x*=scale;
         y*=scale;
     }
@@ -295,79 +376,111 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     }
     m->last_calc_ms=now;
 
-    // Radial *output* anti-deadzone. Any true gyro movement above the
-    // sensor noise gate starts ABOVE the game's analog-stick deadzone.
-    // The slider must be calibrated for each game: set to the minimum
-    // value at which a very slow turn reliably moves the camera.
-    // Mapping keeps the stick's full-speed limit at 32767 and preserves
-    // fine gradation after the game's own deadzone.
-    float gyro_out_x=m->smoothed_x;
-    float gyro_out_y=m->smoothed_y;
-    const float base_mag=hypotf(gyro_out_x,gyro_out_y);
-    if(base_mag>0.000001f && config->anti_deadzone>0) {
-        // User sets the center radius; buffer is the small extra margin
-        // beyond the game's hard edge. Both are stick units, NOT pixels.
-        const float floor=minf(32600.0f,
-            (float)config->anti_deadzone+(float)config->anti_deadzone_buffer);
-        if(config->deadzone_shape==0) {
-            // Circular game deadzone: map the stick radius, preserve angle.
-            const float frac=clamp(base_mag/32767.0f,0.0f,1.0f);
-            const float mapped=floor+(32767.0f-floor)*frac;
-            gyro_out_x*=mapped/base_mag;
-            gyro_out_y*=mapped/base_mag;
-        } else {
-            // Some games gate X and Y separately (square deadzones).
-            // Preserve precise zero on axes with no gyro input.
-            if(fabsf(gyro_out_x)>0.000001f)
-                gyro_out_x=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_x)/32767.0f,0,1),
-                    gyro_out_x);
-            if(fabsf(gyro_out_y)>0.000001f)
-                gyro_out_y=copysignf(
-                    floor+(32767.0f-floor)*clamp(fabsf(gyro_out_y)/32767.0f,0,1),
-                    gyro_out_y);
+    // Two independent accelerometer-based translation *gestures*.
+    // A 6-axis IMU can detect acceleration and approximate short velocity
+    // impulses; it cannot provide accurate absolute position or travel in cm.
+    // linear_g[] belongs to the actual chosen sensor sample (supports delay).
+    const bool enabled_x=config->lateral_on && config->lateral_gain>0;
+    const bool enabled_y=config->lateral_y_on && config->lateral_gain_y>0;
+    const bool enabled_any=enabled_x||enabled_y;
+    const bool fresh_linear=sample->linear_valid;
+    float wanted[2]={0,0};
+    float input_g[2]={0,0};
+    if(enabled_any && fresh_linear) {
+        const unsigned axes[2]={config->lateral_axis,config->lateral_axis_y};
+        const unsigned deadzones[2]={config->lateral_deadzone_mg,
+                                      config->lateral_deadzone_y_mg};
+        const bool inverted[2]={config->lateral_invert!=0,
+                                config->lateral_invert_y!=0};
+        const bool enabled[2]={enabled_x,enabled_y};
+        for(unsigned k=0;k<2;k++) {
+            if(!enabled[k])continue;
+            const float raw=sample->linear_g[axes[k]]*(inverted[k]?-1.0f:1.0f);
+            const float dead=(float)deadzones[k]/1000.0f;
+            if(fabsf(raw)>dead)
+                input_g[k]=copysignf(fabsf(raw)-dead,raw);
         }
-    }
 
-    // Sideways *translation* acceleration, distinct from angular velocity.
-    // Remove the gravity baseline, normalize to g, then apply a deadzone
-    // and a leak-free response filter. Constant speed/position cannot
-    // be reconstructed from just a 6-axis IMU.
-    float sideways=0.0f;
-    if(config->lateral_on && config->lateral_gain &&
-       m->gravity_valid && m->gravity_norm>0.15f) {
-        const unsigned axis=config->lateral_axis;
-        const float acc[3]={sample->ax,sample->ay,sample->az};
-        float horizontal_g=(acc[axis]-m->gravity_ref[axis])/m->gravity_norm;
-        if(config->lateral_invert)horizontal_g=-horizontal_g;
-        const float dz=(float)config->lateral_deadzone_mg/1000.0f;
-        if(fabsf(horizontal_g)>dz) {
-            const float signed_g=copysignf(fabsf(horizontal_g)-dz,horizontal_g);
-            const float wanted=signed_g*(float)config->lateral_gain;
-            if(config->lateral_smoothing_ms==0 || !m->lateral_last_calc_ms)
-                m->lateral_filtered=wanted;
-            else {
-                const uint64_t dt=now>=m->lateral_last_calc_ms ?
-                                  now-m->lateral_last_calc_ms:0;
-                const float alpha=clamp(
-                    1.0f-expf(-(float)dt/(float)config->lateral_smoothing_ms),
-                    0.0f,1.0f);
-                m->lateral_filtered+=(wanted-m->lateral_filtered)*alpha;
+        if(config->lateral_mode==1) {
+            // Leaky integration models short hand-translation velocity.
+            // Update ONCE per new sensor timestamp, not once per HID tick.
+            // Decay stops ongoing drift at rest; never integrate position.
+            if(sample->timestamp_ms!=m->lateral_last_sample_ms) {
+                float dt=0;
+                if(m->lateral_last_sample_ms &&
+                   sample->timestamp_ms>m->lateral_last_sample_ms) {
+                    dt=(float)(sample->timestamp_ms-m->lateral_last_sample_ms)/1000.0f;
+                }
+                if(dt>0.12f) {
+                    // After a sensor gap the old gesture is no longer valid.
+                    m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+                    dt=0;
+                }
+                const float decay=expf(-dt/0.18f);
+                for(unsigned k=0;k<2;k++){
+                    m->lateral_velocity[k]=clamp(
+                        m->lateral_velocity[k]*decay+9.80665f*input_g[k]*dt,
+                        -1.0f,1.0f);
+                    if(fabsf(m->lateral_velocity[k])<0.003f &&
+                       fabsf(input_g[k])<0.00001f)
+                        m->lateral_velocity[k]=0;
+                }
+                m->lateral_last_sample_ms=sample->timestamp_ms;
             }
-            sideways=m->lateral_filtered;
-            m->lateral_last_calc_ms=now;
+            wanted[0]=enabled_x?m->lateral_velocity[0]*(float)config->lateral_gain:0;
+            wanted[1]=enabled_y?m->lateral_velocity[1]*(float)config->lateral_gain_y:0;
         } else {
-            m->lateral_filtered=0; // genuinely stable near rest
-            m->lateral_last_calc_ms=0;
+            m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+            m->lateral_last_sample_ms=0;
+            wanted[0]=input_g[0]*(float)config->lateral_gain;
+            wanted[1]=input_g[1]*(float)config->lateral_gain_y;
         }
     } else {
-        m->lateral_filtered=0;
-        m->lateral_last_calc_ms=0;
+        m->lateral_velocity[0]=m->lateral_velocity[1]=0;
+        m->lateral_last_sample_ms=0;
+    }
+
+    // Maintain independent noise/smoothing state for X and Y.
+    // In acceleration mode, the instant acceleration returns to the quiet
+    // region, drop the EMA tail so the cursor never creeps at rest.
+    const bool channels[2]={enabled_x,enabled_y};
+    const unsigned times[2]={config->lateral_smoothing_ms,
+                              config->lateral_smoothing_y_ms};
+    float *filtered[2]={&m->lateral_filtered,&m->lateral_filtered_y};
+    uint64_t *last[2]={&m->lateral_last_calc_ms,
+                        &m->lateral_last_calc_y_ms};
+    for(unsigned k=0;k<2;k++) {
+        if(!channels[k] || !fresh_linear ||
+           (config->lateral_mode==0 && input_g[k]==0)) {
+            *filtered[k]=0;
+            *last[k]=0;
+            continue;
+        }
+        if(times[k]==0 || !*last[k]) {
+            *filtered[k]=wanted[k];
+        } else {
+            const uint64_t dt=now>=*last[k]?now-*last[k]:0;
+            const float alpha=clamp(
+                1.0f-expf(-(float)dt/(float)times[k]),0.0f,1.0f);
+            *filtered[k]+=(wanted[k]-*filtered[k])*alpha;
+        }
+        *last[k]=now;
     }
     m->mode=3;
-    // Gyro mode is exclusive. NEVER add to real stick, even in the deadzone.
-    *ox=clamp_stick(gyro_out_x+sideways);
-    *oy=clamp_stick(gyro_out_y);
+    // First combine gyroscope and gesture movement in the right-stick
+    // coordinate plane, then compensate the game deadzone ONCE.
+    // Otherwise an accelerometer-only gesture may still be lost inside
+    // the game stick deadzone (the previous AD affected gyro only).
+    float output_x=m->smoothed_x+m->lateral_filtered;
+    float output_y=m->smoothed_y+m->lateral_filtered_y;
+    m->last_pre_x=output_x;
+    m->last_pre_y=output_y;
+    if(config->target_stick!=GS_TARGET_MOUSE)
+        shape_micro(&output_x,&output_y,config->gs_micro_pct,config->gs_micro_range);
+    compensate(&output_x,&output_y,config->anti_deadzone,config->anti_deadzone_buffer,config->deadzone_shape);
+    // Gyro/gesture mode is exclusive. Never mix with physical stick.
+    *ox=clamp_stick(output_x);
+    *oy=clamp_stick(output_y);
     m->last_output_radius=minf(32767.0f,hypotf((float)*ox,(float)*oy));
     return true;
 }

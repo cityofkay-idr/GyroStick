@@ -5,8 +5,21 @@
 
 static void seal(GyroStickSettings *c) { gs_seal_settings(c); assert(gs_validate_settings(c)); }
 
+// Preserve the exact baseline for every historical mathematical assertion.
+// The user preset is tested independently below.
+static GyroStickSettings regression_settings(void) {
+    GyroStickSettings c=gs_default_settings();
+    c.sense_x=c.sense_y=220000;c.gyro_speed_curve_pct=100;
+    c.deadzone_mrad=3;c.smoothing_ms=12;c.anti_deadzone=4800;
+    c.anti_deadzone_buffer=250;c.stick_gain_pct=100;c.accel_boost=0;
+    c.invert_x=0;c.invert_y=1;c.cursor_enabled=0;
+    c.cursor_gain_x_pct=c.cursor_gain_y_pct=75;
+    c.cursor_fast_pct=0;c.cursor_anti_deadzone=4800;
+    seal(&c);
+    return c;
+}
 int main(void) {
-    GyroStickSettings cfg=gs_default_settings();
+    GyroStickSettings cfg=regression_settings();
     GsMotionMath m={0};
     GsMotion gyro={.timestamp_ms=1000,.wx=0.0f,.wy=0.20f,
                    .wz=0.0f,.ax=0,.ay=0,.az=9.8f,.valid=true};
@@ -241,7 +254,7 @@ int main(void) {
     // v0.8 micro-aim: an extremely slow real turn should not vanish
     // behind either the sensor deadzone or the game's stick deadzone.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     assert(cfg.deadzone_mrad==3 && cfg.anti_deadzone==4800 &&
            cfg.lateral_on==0 && cfg.smoothing_ms==12);
     cfg.sense_x=220000;
@@ -295,8 +308,10 @@ int main(void) {
     assert(gs_math_apply(&m,&cfg,1310000,0,0,&x,&y));
     assert(x>=12800 && x<14000);
 
-    // Both axes use the same radial minimum (not doubled on diagonals).
+    // Explicitly test the optional circular AD shape; actual gameplay
+    // defaults to the independently gated per-axis shape.
     gs_math_reset(&m);
+    cfg.deadzone_shape=0;
     cfg.anti_deadzone=4800;
     cfg.sense_x=220000;cfg.sense_y=220000;
     seal(&cfg);
@@ -317,7 +332,7 @@ int main(void) {
     // Full-range anti-deadzone 32000: a very small gyro signal should
     // escape a very large game stick deadzone, still bounded to 32767.
     gs_math_reset(&m);
-    cfg=gs_default_settings();
+    cfg=regression_settings();
     cfg.anti_deadzone=32000;
     cfg.anti_deadzone_buffer=300;
     cfg.deadzone_shape=0;
@@ -429,6 +444,182 @@ int main(void) {
            fabsf(m.gyro_bias[1]-0.006f)<0.00001f);
     assert(m.count==0 && !m.filtering); // no stale gyro motion
 
-    puts("PASS v0.9: AD 32000 margin, square and circular gates, adaptive/world/local orientations, stationary bias calibration, older tests");
+    // v0.10: two independent translations from gravity-compensated linear
+    // acceleration, without needing any rotation of the console.
+    gs_math_reset(&m);
+    cfg=regression_settings();
+    cfg.lateral_on=1;
+    cfg.lateral_axis=0;       // side to side follows accelerometer X
+    cfg.lateral_invert=0;
+    cfg.lateral_gain=70000;
+    cfg.lateral_deadzone_mg=50;
+    cfg.lateral_smoothing_ms=0;
+    cfg.lateral_y_on=1;
+    cfg.lateral_axis_y=1;     // forward/backward on raw sensor Y
+    cfg.lateral_invert_y=0;
+    cfg.lateral_gain_y=70000;
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_smoothing_y_ms=0;
+    cfg.lateral_mode=0;
+    cfg.anti_deadzone=0;
+    cfg.smoothing_ms=0;
+    seal(&cfg);
+    GsMotion translation={.timestamp_ms=1800000,.wx=0,.wy=0,.wz=0,
+                          .ax=0,.ay=0,.az=9.8f,.valid=true};
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    translation.timestamp_ms=1800010;
+    translation.ax=1.96f;translation.ay=1.96f; // simultaneous X and Y hand gesture
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x>8000 && y>8000);
+
+    // Full priority for the real stick must suppress BOTH translations.
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,15000,-2000,&x,&y));
+    assert(x==15000 && y==-2000 && m.mode==1);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x>8000 && y>8000 && m.mode==3);
+
+    // Y can be used without X. Inversion and noise gate are independent.
+    cfg.lateral_on=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>8000);
+    cfg.lateral_invert_y=1;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y<(-8000));
+    cfg.lateral_deadzone_y_mg=400;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // The SAME game deadzone compensation must work with gesture-only
+    // input, not just gyroscope rotation.
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_y_on=1;
+    cfg.lateral_invert_y=0;
+    cfg.anti_deadzone=15000;
+    cfg.anti_deadzone_buffer=200;
+    cfg.deadzone_shape=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>=15200 && y<32767);
+
+    // Damped velocity gesture accumulates new samples ONCE. It should
+    // not integrate twice if the game reads HID several times per sample.
+    gs_math_reset(&m);
+    cfg.lateral_invert_y=0;
+    cfg.lateral_deadzone_y_mg=50;
+    cfg.lateral_mode=1;
+    seal(&cfg);
+    translation.timestamp_ms=1900000;
+    translation.ax=0;translation.ay=0;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    translation.timestamp_ms=1900010;
+    translation.ay=1.96f;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>100);
+    const int pulse_y=y;
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(y==pulse_y); // no repeated integration for an old sample
+    translation.timestamp_ms=1900020;translation.ay=0;
+    assert(gs_math_push(&m,&translation));
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y>=0 && y<pulse_y); // short decaying pulse
+    cfg.lateral_y_on=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,translation.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+
+    // Cross-axis correction: constant leakage during horizontal yaw
+    // should be removed by a user-calibrated X->Y coefficient.
+    gs_math_reset(&m);
+    cfg=regression_settings();
+    cfg.deadzone_mrad=0;
+    cfg.anti_deadzone=0;
+    cfg.smoothing_ms=0;
+    cfg.gyro_speed_curve_pct=0;
+    cfg.sense_x=24000;cfg.sense_y=24000;
+    cfg.lateral_on=0;cfg.lateral_y_on=0;
+    cfg.orientation_mode=0;
+    cfg.invert_x=0;cfg.invert_y=0;
+    seal(&cfg);
+    gyro.timestamp_ms=2000000;
+    gyro.wx=0.02f;gyro.wy=0.20f;gyro.wz=0;
+    gyro.ax=0;gyro.ay=0;gyro.az=9.8f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==480); // 10% leakage observed
+    cfg.cross_enabled=1;
+    cfg.cross_x_to_y=110; // subtract 10% of gyro X from output Y
+    cfg.cross_y_to_x=100;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==0);
+    // Reverting the checkbox must give the exact original signal.
+    cfg.cross_enabled=0;
+    seal(&cfg);
+    assert(gs_math_apply(&m,&cfg,2000000,0,0,&x,&y));
+    assert(x==4800 && y==480);
+
+    // Cursor-specific reduction in gain and zero fast acceleration is
+    // represented through a local settings snapshot, as HID does on ZL.
+    GyroStickSettings cursor=cfg;
+    cursor.sense_x=12000;
+    cursor.sense_y=12000;
+    cursor.gyro_speed_curve_pct=0;
+    cursor.accel_boost=0;
+    cursor.anti_deadzone=3600;
+    cursor.deadzone_shape=0;
+    gs_seal_settings(&cursor);
+    assert(gs_validate_settings(&cursor));
+    assert(gs_math_apply(&m,&cursor,2000000,0,0,&x,&y));
+    assert(x>3500 && x<7000 && y>0);
+    // Physical stick still takes full priority during cursor hold.
+    assert(gs_math_apply(&m,&cursor,2000000,15000,2000,&x,&y));
+    assert(x==15000 && y==2000 && m.mode==1);
+
+    // User's actual Astroneer settings, including old X ON/Y OFF mapping.
+    cfg=gs_default_settings();gs_math_reset(&m);
+    gyro.timestamp_ms=2100000;gyro.wx=0;gyro.wy=0.010f;gyro.wz=0;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,0,0,&x,&y));
+    assert(x==0 && y==0);
+    gyro.timestamp_ms+=10;gyro.wy=0.020f;
+    assert(gs_math_push(&m,&gyro));
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,0,0,&x,&y));
+    assert(x<=-10040 && y==0);
+    assert(gs_math_apply(&m,&cfg,gyro.timestamp_ms,10000,-5000,&x,&y));
+    assert(m.mode==1 && x==12000 && y==-6000);
+    puts("PASS Astroneer math: noise gate, X direction, compensation and physical gain");
+
+    puts("Prepared v0.10 tests: 2-axis acceleration, independent controls, physical stick takeover, velocity impulses and old gyro regressions");
+    // Exercise monotonic precision response and shared physical compensation.
+    GyroStickSettings precision=gs_default_settings();
+    precision.st_sync=1;precision.anti_deadzone=10000;precision.anti_deadzone_buffer=0;
+    precision.stick_gain_pct=100;
+    precision.st_micro_pct=25;precision.gs_micro_pct=25;precision.gs_micro_range=20;
+    precision.sense_x=100000;precision.sense_y=100000;precision.smoothing_ms=0;
+    precision.gyro_speed_curve_pct=precision.accel_boost=0;
+    precision.invert_x=0;precision.invert_y=0;precision.deadzone_mrad=15;seal(&precision);
+    GsMotionMath pm={0};int xx,yy,prev=0;
+    for(int i=800;i<=32767;i+=50){
+        assert(gs_math_apply(&pm,&precision,2000000,i,0,&xx,&yy));
+        assert(xx>=10000&&xx>=prev&&xx<=32767&&yy==0);prev=xx;
+    }
+    assert(gs_math_apply(&pm,&precision,2000000,32767,0,&xx,&yy)&&xx==32767);
+    gs_math_reset(&pm);GsMotion small={.timestamp_ms=2000010,.wy=.01501f,.az=1,.valid=true};
+    assert(gs_math_push(&pm,&small));assert(gs_math_apply(&pm,&precision,small.timestamp_ms,0,0,&xx,&yy));
+    assert(xx>=10000&&xx<=10002&&yy==0);
+    prev=xx;
+    for(int i=1;i<=100;i++){small.timestamp_ms+=10;small.wy=.015f+i*.003f;
+        assert(gs_math_push(&pm,&small));assert(gs_math_apply(&pm,&precision,small.timestamp_ms,0,0,&xx,&yy));
+        assert(xx>=prev&&xx<=32767);prev=xx;}
+    puts("PASS precision curve: continuous onset, monotonic response, shared ST compensation, saturation");
     return 0;
 }

@@ -6,18 +6,56 @@ void HidSharedMemoryEntry::Tick() {
         gs_owner_pid=pid_;
         gs_math_reset(&gs_math);
         gs_source_used=0;
+        gs_hotkey_offset=GS_NO_PAD_RING;
+        gs_combo_was_down=false;
+        gs_test_active=false;gs_test={};gs_test_read_ms=0;
+        gs_release_mouse();
+        gs_mouse_motion=GsMouseMotion{};
+        gs_mouse_virtual=gs_mouse_native_connected=false;
+        gs_mouse_transport.retry_ms=0;gs_mouse_activation_result=0;
+        gs_mouse_mask=0;gs_mouse_source=0;gs_mouse_pad=GS_NO_PAD_RING;
+        gs_auto=GsAutoCalibration{};gs_prev_active=false;gs_cal_request=false;
+        gs_cal_source=0;gs_cal_pad=GS_NO_PAD_RING;gs_mouse_activate_ms=0;gs_mouse_activated=false;
     }
     gs_load_settings(now);
+    gs_read_test(now);
 
-    // Hotkey is read from unmodified physical HID shared memory.
-    // The same ZL+ZR+X chord toggles fine-aiming on/off.
-    const u64 physical_buttons=gs_real_buttons(real);
-    const bool combo=(physical_buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
-    if(combo && !gs_combo_was_down) {
-        gs_active=!gs_active;
-        gs_math_restart_motion(&gs_math);
+    // Select one connected native pad. Use exactly this same ring for the
+    // physical stick, hotkey, held-button mode and output injection.
+    const auto &hand=real->npad.entries[8].internal_state;
+    const auto &player=real->npad.entries[0].internal_state;
+    HidNpadCommonState native_pad{};
+    gs_target_offset=GS_NO_PAD_RING;
+    constexpr size_t base=offsetof(HidSharedMemory,npad)+offsetof(HidNpadSharedMemoryEntry,internal_state);
+    constexpr size_t stride=sizeof(HidNpadSharedMemoryEntry);
+    const auto select_pad=[&](const HidNpadCommonLifo &ring,size_t offset) {
+        HidNpadCommonState sample{};
+        if(!read_latest(ring,sample) || !(sample.attributes&HidNpadAttribute_IsConnected))
+            return false;
+        native_pad=sample;
+        gs_target_offset=offset;
+        return true;
+    };
+    const bool have_pad=
+        ((hand.style_set&HidNpadStyleTag_NpadHandheld) &&
+          select_pad(hand.handheld_lifo,base+8*stride+offsetof(HidNpadInternalState,handheld_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadJoyDual) &&
+          select_pad(player.joy_dual_lifo,base+offsetof(HidNpadInternalState,joy_dual_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadFullKey) &&
+          select_pad(player.full_key_lifo,base+offsetof(HidNpadInternalState,full_key_lifo))) ||
+        ((player.style_set&HidNpadStyleTag_NpadJoyRight) &&
+          select_pad(player.joy_right_lifo,base+offsetof(HidNpadInternalState,joy_right_lifo)));
+    if(have_pad) {
+        const bool combo=(native_pad.buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO;
+        // Seed the latch on controller change. Never combine separate pads
+        // or treat a failed snapshot as a button release.
+        if(gs_hotkey_offset==gs_target_offset && combo && !gs_combo_was_down) {
+            gs_active=!gs_active;
+            gs_math_restart_motion(&gs_math);
+        }
+        gs_hotkey_offset=gs_target_offset;
+        gs_combo_was_down=combo;
     }
-    gs_combo_was_down=combo;
 
     bool have_gyro=false;
     // Detect real Joy-Con/handheld right-side SixAxis ring.
@@ -26,8 +64,6 @@ void HidSharedMemoryEntry::Tick() {
     const HidNpadInternalState *npad=nullptr;
     const HidNpadSixAxisSensorLifo *motion_ring=nullptr;
     HidSixAxisSensorHandle handle{};
-    const auto &hand=real->npad.entries[8].internal_state;
-    const auto &player=real->npad.entries[0].internal_state;
     if(hand.style_set&HidNpadStyleTag_NpadHandheld) {
         npad=&hand;
         motion_ring=&hand.handheld_six_axis_sensor_lifo;
@@ -128,36 +164,174 @@ void HidSharedMemoryEntry::Tick() {
         PauseSensor();
     }
 
-    // Find the real physical right-stick baseline, never use synthetic values.
-    HidNpadCommonState native_pad{};
-    bool have_pad=false;
-    if(hand.style_set&HidNpadStyleTag_NpadHandheld)
-        have_pad=read_latest(hand.handheld_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadJoyDual)
-        have_pad=read_latest(player.joy_dual_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadFullKey)
-        have_pad=read_latest(player.full_key_lifo,native_pad);
-    else if(player.style_set&HidNpadStyleTag_NpadJoyRight)
-        have_pad=read_latest(player.joy_right_lifo,native_pad);
-
-    int native_x=have_pad?native_pad.analog_stick_r.x:0;
-    int native_y=have_pad?native_pad.analog_stick_r.y:0;
-    int adjusted_x=native_x,adjusted_y=native_y;
-    const bool was_patched=gs_patch_enabled;
-    bool fresh=false;
-    if(gs_active && have_pad) {
-        fresh=gs_math_apply(&gs_math,&gs_cfg,now,native_x,native_y,
-                            &adjusted_x,&adjusted_y);
+    // Periodic calibration retains the last usable bias while collecting.
+    if(!gs_active || !have_pad) {
+        gs_auto.cancel();gs_prev_active=false;
+    } else {
+        const bool changed=!gs_prev_active || gs_cal_source!=gs_source_used || gs_cal_pad!=gs_target_offset;
+        if(changed) {
+            if(gs_prev_active && gs_cal_pad!=gs_target_offset) {
+                gs_math.calibration_state=0;
+                for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=0;
+                gs_math.filtering=false;
+            }
+            gs_auto.cancel();gs_cal_source=gs_source_used;gs_cal_pad=gs_target_offset;
+            if(gs_cfg.auto_calibrate || gs_cfg.target_stick==GS_TARGET_MOUSE)gs_auto.request();
+        }
+        if(gs_cal_request) {gs_auto.request();gs_cal_request=false;}
+        if(gs_cfg.auto_calibrate && gs_auto.due(now))gs_auto.request();
+        if(gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50) {
+            const auto &v=gs_math.samples[(gs_math.next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER];
+            if(gs_auto.observe(v.timestamp_ms,v.wx,v.wy,v.wz,v.ax,v.ay,v.az)) {
+                for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=gs_auto.bias[k];
+                gs_math.calibration_state=2;gs_math.filtering=false;
+                gs_math.yaw_reference_valid=false;
+            }
+        }
+        gs_prev_active=true;
     }
+
+    const auto &native_stick=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
+    int native_x=have_pad?native_stick.x:0;
+    int native_y=have_pad?native_stick.y:0;
+    int adjusted_x=native_x,adjusted_y=native_y;
+    bool fresh=false;
+    bool cursor_held=false;
+    GyroStickSettings effective=gs_cfg;
+    if(gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
+        const u64 cursor_buttons[6]={
+            HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,
+            HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y
+        };
+        cursor_held=gs_cfg.cursor_enabled && (native_pad.buttons&cursor_buttons[gs_cfg.cursor_button]);
+        gs_effective_settings(&gs_cfg,cursor_held,&effective);
+        // On a mode transition, discard only the old gain/filter history.
+        // Preserve calibration, recent sensor samples and stick ownership.
+        if(cursor_held!=gs_diag_cursor) {
+            gs_math.filtering=false;gs_math.previous_sample_ms=0;
+            gs_math.last_calc_ms=0;gs_math.smoothed_x=gs_math.smoothed_y=0;
+        }
+        if(!(gs_auto.pending && gs_math.calibration_state!=2 && hypotf(native_x,native_y)<effective.stick_gate))
+            fresh=gs_math_apply(&gs_math,&effective,now,native_x,native_y,&adjusted_x,&adjusted_y);
+    }
+    const bool was_test=gs_test_active;
+    gs_test_active=gs_active && have_pad && gs_cfg.target_stick!=GS_TARGET_MOUSE &&
+        gs_validate_test(&gs_test,static_cast<u32>(now)) && gs_test.target==gs_cfg.target_stick;
+    if(gs_test_active) {
+        // Exact output (no gain, compensation, gesture, smoothing or physical input).
+        adjusted_x=static_cast<int>(gs_test.value);adjusted_y=0;fresh=true;
+    } else if(was_test) {
+        // Restore ordinary processing on the next sample, no retained test signal.
+        gs_math.filtering=false;
+    }
+    gs_diag_cursor=cursor_held;
+    gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;
+    gs_live.live_st_gain=effective.stick_gain_pct;gs_live.live_ad=effective.anti_deadzone;
+    gs_live.live_micro=effective.gs_micro_pct;gs_live.live_st_ad=effective.st_sync?effective.anti_deadzone:effective.st_anti_deadzone;
+    gs_live.live_st_micro=effective.st_micro_pct;gs_live.live_fast=effective.gyro_speed_curve_pct;
+    gs_live.live_test=gs_test_active;
+    gs_live.live_saturated=fresh&&(abs(adjusted_x)>=32767||abs(adjusted_y)>=32767);
+    gs_record_stick_trace(now,fresh && gs_active?gs_math.mode:0,
+                          adjusted_x,adjusted_y);
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
-    gs_patch_enabled=fresh&&(gs_delta_x || gs_delta_y);
+    gs_patch_enabled=gs_test_active||(fresh&&(gs_delta_x || gs_delta_y));
     // Keep last sensor identity across brief gaps. Resetting to zero
     // on each stale frame discarded gyro calibration at the next sample.
     // The separate 'fresh' bit tells Tesla whether output is currently live.
-    // Rebuild ring on enable/disable; publish original right-stick value after
-    // sensor loss, idle/deadzone, toggling off (no test countdown).
-    mirror_view(real,false,gs_patch_enabled,gs_patch_enabled!=was_patched);
+    // Preserve the published sampling sequence across mode changes. The next
+    // native sample carries the new stick value without replaying old buttons.
+    // Mouse is a separate output path. Both analog sticks remain physical.
+    if(gs_active && gs_cfg.target_stick==GS_TARGET_MOUSE && !gs_mouse_activated &&
+       (!gs_mouse_activate_ms || now-gs_mouse_activate_ms>=2000)) {
+        // Explicit activation for the actual game's ARUID; retry only failure.
+        gs_mouse_activate_ms=now;
+        gs_mouse_activation_result=SensorCommand(21,&aruid_,sizeof(aruid_));
+        gs_mouse_activated=R_SUCCEEDED(gs_mouse_activation_result);
+    }
+    HidMouseState native_mouse{};
+    const bool read_mouse=read_latest(real->mouse.lifo,native_mouse);
+    if(read_mouse) gs_mouse_native_connected=(native_mouse.attributes&HidMouseAttribute_IsConnected)!=0;
+    else if(!__atomic_load_n(&real->mouse.lifo.header.count,__ATOMIC_ACQUIRE))
+        gs_mouse_native_connected=false;
+    // Explicit selection owns the virtual mouse even if native HID leaves
+    // a stale connected bit. Disable mouse mode to use a USB mouse normally.
+    const bool mouse_wanted=gs_active && have_pad && gs_cfg.target_stick==GS_TARGET_MOUSE;
+    const bool was_mouse_virtual=gs_mouse_virtual;
+    gs_mouse_virtual=false;
+    gs_mouse_mask=0;
+    if(mouse_wanted) {
+        if(!was_mouse_virtual || gs_mouse_source!=gs_source_used || gs_mouse_pad!=gs_target_offset) {
+            gs_mouse_motion.reset();
+            // Mouse integrates velocity, so even small bias causes constant
+            // travel. Require the existing stationary calibration on entry.
+            if(gs_math.calibration_state!=2 && !gs_auto.pending)gs_auto.request();
+        }
+        if(gs_math.calibration_state!=2 && gs_math.count && !gs_auto.pending)gs_auto.request();
+        gs_mouse_source=gs_source_used;gs_mouse_pad=gs_target_offset;
+        // Reuse only the calibrated gyro-rate filter. No stick deadzone, no
+        // acceleration gestures, no stick takeover and no cursor curve.
+        GyroStickSettings rate=gs_cfg;
+        rate.sense_x=rate.sense_y=1000;
+        rate.anti_deadzone=rate.anti_deadzone_buffer=0;
+        rate.gs_micro_pct=100;rate.st_sync=0;rate.st_anti_deadzone=0;rate.st_micro_pct=100;
+        rate.lateral_on=rate.lateral_y_on=rate.cross_enabled=0;
+        rate.gyro_speed_curve_pct=rate.accel_boost=rate.delay_ms=0;
+        gs_seal_settings(&rate);
+        int vx=0,vy=0;
+        const bool motion_ok=gs_math_apply(&gs_math,&rate,now,0,0,&vx,&vy) &&
+                             gs_math.calibration_state==2 &&
+                             gs_math.count && now>=gs_math.latest_ms &&
+                             now-gs_math.latest_ms<=50;
+        const u64 keys[5]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR,0};
+        const u64 key=keys[gs_cfg.mouse_button],left_key=keys[gs_cfg.mouse_left_button];
+        const u64 mouse_keys=key|left_key;
+        constexpr u64 gs_menu=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Up;
+        constexpr u64 tesla_menu=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Up|HidNpadButton_StickR;
+        const u64 buttons=native_pad.buttons;
+        // Suppress mouse clicks while entering either menu chord, including
+        // a partial shoulder+Up chord. Pass the original controller buttons.
+        const bool chord=(buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO ||
+            (buttons&gs_menu)==gs_menu || (buttons&tesla_menu)==tesla_menu ||
+            ((buttons&HidNpadButton_Up) && (buttons&mouse_keys));
+        gs_mouse_motion.step(now,vx,-vy,gs_cfg.mouse_gain_pct,
+                             (buttons&key)!=0,
+                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord,(buttons&left_key)!=0);
+        gs_mouse_virtual=gs_publish_mouse(now);
+        // Do not swallow the game's shoulder button until the system accepts
+        // the virtual mouse AND a usable calibrated sensor is available.
+        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord)gs_mouse_mask=mouse_keys;
+    } else gs_release_mouse();
+    // The operating system now publishes mouse samples. Mirror its entire
+    // native LIFO with the original guard/sequence; never synthesize a ring.
+    mirror_view(real,false,gs_patch_enabled||gs_mouse_mask!=0,false);
+    // Observe both the requested output and the actual last published mouse
+    // record. No per-frame SD writes; the existing rate limiter applies.
+    gs_live.live_target=gs_cfg.target_stick;
+    gs_live.live_pad=have_pad;
+    gs_live.live_sensor=gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50;
+    const u64 keys_mouse[5]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR,0};
+    const u64 keys_stick[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
+    const u64 key=gs_cfg.target_stick==GS_TARGET_MOUSE?keys_mouse[gs_cfg.mouse_button]:keys_stick[gs_cfg.cursor_button];
+    gs_live.live_key_down=have_pad && (native_pad.buttons&key);
+    gs_live.live_mouse_left_down=have_pad && gs_cfg.target_stick==GS_TARGET_MOUSE && (native_pad.buttons&keys_mouse[gs_cfg.mouse_left_button]);
+    gs_live.live_native_x=native_x;gs_live.live_native_y=native_y;
+    gs_live.live_output_x=fresh?adjusted_x:native_x;
+    gs_live.live_output_y=fresh?adjusted_y:native_y;
+    gs_live.live_mouse_virtual=gs_mouse_virtual;
+    gs_live.live_mouse_native=gs_mouse_native_connected;
+    HidMouseState published{};
+    auto *published_view=static_cast<const HidSharedMemory *>(shmemGetAddr(&fake));
+    const bool published_ok=read_latest(published_view->mouse.lifo,published);
+    gs_live.live_mouse_right=published_ok && (published.buttons&HidMouseButton_Right);
+    gs_live.live_mouse_left=published_ok && (published.buttons&HidMouseButton_Left);
+    gs_live.live_mouse_x=published.x;gs_live.live_mouse_y=published.y;
+    gs_live.live_mouse_dx=published.delta_x;gs_live.live_mouse_dy=published.delta_y;
+    gs_live.live_mouse_sample=static_cast<u32>(published.sampling_number);
+    gs_live.live_mouse_attributes=published.attributes;
+    gs_live.live_mouse_result=gs_mouse_result;
+    gs_live.live_mouse_activation_result=gs_mouse_activation_result;
+    gs_live.live_mouse_activated=gs_mouse_activated;
     gs_last_status_counter++;
     gs_write_status(now);
 }

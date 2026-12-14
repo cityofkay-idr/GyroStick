@@ -2,10 +2,12 @@ name: Test HID stick core
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev/translation-xy-profiles]
     paths:
       - "sysmodule/**"
       - ".github/workflows/test-stick-core.yml"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

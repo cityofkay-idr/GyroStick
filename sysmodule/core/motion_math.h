@@ -10,6 +10,8 @@ typedef struct {
     float wx, wy, wz;        // gyroscope, rad/s
     float ax, ay, az;        // accelerometer (raw sensor units)
     bool valid;
+    float linear_g[3];  // gravity-corrected acceleration captured at same timestamp
+    bool linear_valid;
 } GsMotion;
 
 typedef struct {
@@ -24,8 +26,12 @@ typedef struct {
     bool gravity_valid;
     float gravity_ref[3];    // low-pass estimate, same units as sensor (G or m/s^2)
     float gravity_norm;      // units of 1g, normalizes different HID sources
-    float lateral_filtered;  // camera X signal due to sideways translation
+    float lateral_filtered;  // horizontal camera contribution from acceleration
     uint64_t lateral_last_calc_ms;
+    float lateral_filtered_y;
+    uint64_t lateral_last_calc_y_ms;
+    float lateral_velocity[2]; // leaky velocity gesture (m/s approximation)
+    uint64_t lateral_last_sample_ms;
     bool stick_active;           // exclusive stick ownership
     uint64_t gyro_resume_at_ms;  // stick release debounce deadline
     uint32_t mode;               // 0=idle, 1=stick, 2=wait, 3=gyro
@@ -39,6 +45,7 @@ typedef struct {
     uint64_t calibration_first_ms;
     float last_input_mrad;
     float last_output_radius;
+    float last_pre_x,last_pre_y; // combined gyro+gesture before game AD
 } GsMotionMath;
 
 void gs_math_reset(GsMotionMath *);
