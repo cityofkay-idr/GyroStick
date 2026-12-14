@@ -213,8 +213,7 @@ void HidSharedMemoryEntry::Tick() {
                 const bool aiming=gs_cfg.cursor_enabled && (native_pad.buttons&cursor_buttons[gs_cfg.cursor_button]);
                 const float magnitude=hypotf(stick.x,stick.y);
                 const float engage=static_cast<float>(gs_cfg.stick_gate);
-                const bool stick_owns=magnitude>=engage ||
-                    (gs_math.stick_active && magnitude>engage*0.60f);
+                const bool stick_owns=gs_stick_owns(gs_math.stick_active,magnitude,engage);
                 const bool testing=gs_validate_test(&gs_test,static_cast<u32>(now)) &&
                     gs_test.target==gs_cfg.target_stick;
                 // Break the stillness proof immediately on input, even between
