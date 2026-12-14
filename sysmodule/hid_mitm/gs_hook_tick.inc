@@ -154,6 +154,11 @@ void HidSharedMemoryEntry::Tick() {
             have_gyro=native_last_ms_ && now>=native_last_ms_ && now-native_last_ms_<(gs_cfg.target_stick==GS_TARGET_MOUSE?120:50);
         }
     }
+    // Do not switch a healthy native stream just because its ring snapshot
+    // briefly raced the writer. Only accepted fresh reports confer ownership.
+    if(gs_cfg.target_stick!=GS_TARGET_MOUSE)
+        have_gyro=gs_cfg.source!=2 && gs_precision_seen && gs_precision_source==1 &&
+            now>=gs_precision_wall && now-gs_precision_wall<=50;
     (void)npad;
 
     // Proven SevenSix registration path from the original Console Gyro Bridge.
@@ -163,7 +168,7 @@ void HidSharedMemoryEntry::Tick() {
        (gs_cfg.source==2 || (gs_cfg.source==0 && !have_gyro))) {
         if(!started_ && !game_registered_ && !sensor_poisoned) StartSensor();
         gyro::Input input{};
-        if(ReadSensor(input) && input.sample!=last_fused_sample_) {
+        if(ReadSensor(input) && (gs_cfg.target_stick!=GS_TARGET_MOUSE || input.sample!=last_fused_sample_)) {
             last_fused_sample_=input.sample;
             GsMotion sample{};
             sample.timestamp_ms=now;
@@ -178,8 +183,15 @@ void HidSharedMemoryEntry::Tick() {
                 if(gs_source_used!=2) gs_math_reset(&gs_math);
                 gs_source_used=2;
                 gs_math_push(&gs_math,&sample);
-            } else if(gs_push_precision_sample(sample,2,input.sample,input.timestamp,0,now)) {
-                new_precision_sample=true;
+            } else {
+                // Same validation contract as pinned Console Gyro Bridge.
+                bool valid=input.timestamp!=0;
+                float qnorm=0;
+                for(unsigned k=0;k<10;k++)valid=valid&&std::isfinite(input.raw[k]);
+                for(unsigned k=0;k<3;k++)valid=valid&&fabsf(input.raw[k])<=32 && fabsf(input.raw[k+3])<=20;
+                for(unsigned k=6;k<10;k++)qnorm+=input.raw[k]*input.raw[k];
+                if(valid && qnorm>=0.81f && qnorm<=1.21f &&
+                   gs_push_precision_sample(sample,2,input.sample,input.timestamp,0,now))new_precision_sample=true;
             }
         }
     } else if(started_ && gs_cfg.source!=2) {
