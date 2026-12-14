@@ -42,6 +42,8 @@ GsPrecisionCalibration gs_precision_cal;
 GsPrecisionRequest gs_precision_request;
 u64 gs_precision_seq=0,gs_precision_ns=0,gs_precision_wall=0;
 u64 gs_precision_report_id=0;
+u64 gs_last_fused_stamp=0;
+bool gs_last_fused_observed=false;
 u32 gs_precision_source=0;
 bool gs_precision_seen=false;
 bool gs_precision_restart_candidate=false;
