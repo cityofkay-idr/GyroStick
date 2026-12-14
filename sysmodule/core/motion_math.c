@@ -44,7 +44,10 @@ bool gs_math_push(GsMotionMath *m,const GsMotion *v) {
     if(!m||!v||!v->valid||(!isfinite(v->wx))||(!isfinite(v->wy))||
        !isfinite(v->wz)||!isfinite(v->ax)||!isfinite(v->ay)||!isfinite(v->az)||
        fabsf(v->wx)>40||fabsf(v->wy)>40||fabsf(v->wz)>40||
-       (m->count && v->timestamp_ms<=m->latest_ms)) return false;
+       (m->count && (v->timestamp_ms<m->latest_ms ||
+        (m->precision_kernel && v->report_id ?
+         v->report_id<=m->samples[(m->next+GS_MOTION_BUFFER-1)%GS_MOTION_BUFFER].report_id :
+         v->timestamp_ms==m->latest_ms)))) return false;
     const uint64_t prev_ms=m->latest_ms;
     m->samples[m->next]=*v;
     m->next=(m->next+1)%GS_MOTION_BUFFER;
@@ -140,7 +143,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->filtering=false;
             m->smoothed_x=m->smoothed_y=0;
             m->last_calc_ms=0;
-            m->previous_sample_ms=0;
+            m->previous_sample_ms=0;m->previous_report_id=0;
             m->lateral_filtered=0;
             m->lateral_last_calc_ms=0;
             m->lateral_filtered_y=0;
@@ -170,7 +173,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->stick_active=false;
         m->filtering=false; // no stale velocity / EMA tail from before stick use
         m->last_calc_ms=0;
-        m->previous_sample_ms=0;
+        m->previous_sample_ms=0;m->previous_report_id=0;
         m->lateral_filtered=m->lateral_filtered_y=0;
         m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
         m->lateral_velocity[0]=m->lateral_velocity[1]=0;
@@ -182,7 +185,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     if(!m->count || now<m->latest_ms || now-m->latest_ms>freshness_ms) {
         m->mode=0;
         if(m->rate_filter.valid)gs_p_reset(&m->rate_filter);
-        m->precision_accel=0;
+        m->precision_accel=0;m->previous_report_id=0;m->previous_sample_ms=0;
         m->filtering=false;
         m->smoothed_x=m->smoothed_y=0;
         m->lateral_filtered=m->lateral_filtered_y=0;
@@ -232,15 +235,17 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         const float dt=sample->sensor_dt_s>0?sample->sensor_dt_s:
             m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms?
             (float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f:0.005f;
-        gs_p_filter(&m->rate_filter,sample->timestamp_ms,dt,
+        const uint64_t report_id=sample->report_id?sample->report_id:sample->timestamp_ms;
+        gs_p_filter_report(&m->rate_filter,sample->timestamp_ms,report_id,dt,
                     config->smoothing_ms/1000.0f,5.0f*GS_RAD_PER_DEG,&x,&y);
         const float mag=hypotf(x,y);
         const float dead=config->deadzone_mrad/1000.0f;
         gs_p_cutoff(&x,&y,dead,dead*2.0f);
-        if(sample->timestamp_ms!=m->previous_sample_ms) {
-            m->precision_accel=m->previous_sample_ms && dt>0 && dt<=0.05f?
+        if(!m->previous_report_id || report_id!=m->previous_report_id) {
+            m->precision_accel=m->previous_report_id && dt>0 && dt<=0.05f?
                 gs_p_clamp(hypotf(x-m->previous_x,y-m->previous_y)/(dt*4320.0f*GS_RAD_PER_DEG),0,1):0;
             m->previous_x=x;m->previous_y=y;m->previous_sample_ms=sample->timestamp_ms;
+            m->previous_report_id=report_id;
         }
         const float gx=(float)config->sense_x,gy=(float)config->sense_y;
         // Explicit physical breakpoints: zero boost is the linear default.
