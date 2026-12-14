@@ -79,7 +79,14 @@ int main(void) {
        adding the residual physical stick. */
     apply(&m,&extra,100,12000,-2000,&u,&v);
     assert(m.mode==1&&u==18000&&v==-3000);
-    apply(&m,&c,100,100,0,&u,&v);assert(m.mode==3&&u==x&&v==0);
+    /* The same predicate guards calibration: entry, hold, exact release. */
+    assert(!gs_stick_owns(false,799,800));
+    assert(gs_stick_owns(false,800,800));
+    assert(gs_stick_owns(true,481,800));
+    assert(!gs_stick_owns(true,480,800));
+    apply(&m,&extra,100,700,0,&u,&v);
+    assert(m.mode==1&&u==1050&&v==0);
+    apply(&m,&c,100,480,0,&u,&v);assert(m.mode==3&&u==x&&v==0);
     feed(&m,135,6,0,.035f);apply(&m,&c,135,0,0,&u,&v);assert(m.mode==3&&u==x);
     /* No stale command after a gap: physical input survives. */
     assert(!gs_math_apply(&m,&c,186,11,-7,&u,&v)&&u==11&&v==-7);
