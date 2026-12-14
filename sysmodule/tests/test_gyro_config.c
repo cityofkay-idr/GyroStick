@@ -11,7 +11,7 @@ int main(void) {
   GyroStickSettings s=gs_default_settings();
   assert(sizeof(s)==GS_SETTINGS_FIELDS*4);
   assert(gs_validate_settings(&s) && !s.active && s.source==0);
-  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==11);
+  assert(s.stick_release_ms==0 && s.stick_gain_pct==120 && GS_CONFIG_VERSION==12);
   assert(s.sense_x==600400 && s.sense_y==600400 && s.gyro_speed_curve_pct==105);
   assert(s.lateral_on==0 && s.lateral_gain==70000 && s.lateral_deadzone_mg==90);
   assert(s.deadzone_mrad==15 && s.anti_deadzone==9840 && s.smoothing_ms==10);
@@ -24,6 +24,7 @@ int main(void) {
   assert(gs_cursor_sensitivity(s.sense_x,s.cursor_gain_x_pct)==660440);
   assert(gs_cursor_sensitivity(s.sense_y,s.cursor_gain_y_pct)==420280);
   assert(s.cursor_fast_pct==90 && s.cursor_anti_deadzone==9800);
+  assert(s.mouse_left_button==0 && s.mouse_button==1);
   puts("PASS Astroneer: exact GS/ST, inversion, deadzones and ZL preset");
   s.anti_deadzone=32000;gs_seal_settings(&s);assert(gs_validate_settings(&s));
   s.anti_deadzone=32001;gs_seal_settings(&s);assert(!gs_validate_settings(&s));
@@ -106,6 +107,7 @@ int main(void) {
   assert(gs_upgrade_v8_settings(legacy8,sizeof(legacy8),&recovered8));
   assert(recovered8.target_stick==GS_STICK_RIGHT && gs_validate_settings(&recovered8));
   save8.cursor_stick_gain_pct=save8.stick_gain_pct;save8.cursor_shape=save8.deadzone_shape;
+  save8.mouse_button=0;save8.mouse_left_button=1;
   gs_seal_settings(&save8);
   assert(memcmp(&save8,&recovered8,sizeof(save8))==0);
   recovered8.target_stick=GS_STICK_LEFT;gs_seal_settings(&recovered8);
@@ -124,11 +126,12 @@ int main(void) {
   GyroStickSettings recovered9={0};
   assert(gs_upgrade_v9_settings(legacy9,sizeof(legacy9),&recovered9));
   save9.cursor_stick_gain_pct=save9.stick_gain_pct;save9.cursor_shape=save9.deadzone_shape;
+  save9.mouse_button=0;save9.mouse_left_button=1;
   gs_seal_settings(&save9);assert(memcmp(&save9,&recovered9,sizeof(save9))==0);
   recovered9.target_stick=GS_TARGET_MOUSE;recovered9.mouse_toggle=1;
   recovered9.mouse_button=3;recovered9.mouse_gain_pct=400;
   gs_seal_settings(&recovered9);assert(gs_validate_settings(&recovered9));
-  recovered9.mouse_button=4;gs_seal_settings(&recovered9);assert(!gs_validate_settings(&recovered9));
+  recovered9.mouse_button=5;gs_seal_settings(&recovered9);assert(!gs_validate_settings(&recovered9));
 
   GyroStickSettings save10=gs_default_settings();
   save10.stick_gain_pct=137;save10.deadzone_shape=0;save10.target_stick=GS_TARGET_MOUSE;
@@ -142,6 +145,26 @@ int main(void) {
          upgraded10.cursor_shape==0 && upgraded10.auto_calibrate==1);
   assert(!upgraded10.hud_clock&&!upgraded10.hud_stick);
   upgraded10.hud_clock=2;gs_seal_settings(&upgraded10);assert(!gs_validate_settings(&upgraded10));
+
+  GyroStickSettings save11=gs_default_settings();
+  save11.mouse_button=0;save11.mouse_gain_pct=400;save11.mouse_toggle=1;
+  save11.target_stick=GS_TARGET_MOUSE;save11.hud_clock=1;
+  uint32_t legacy11[GS_LEGACY_V11_FIELDS]={0};
+  memcpy(legacy11,&save11,sizeof(legacy11)-4);
+  legacy11[1]=11;legacy11[2]=sizeof(legacy11);
+  legacy11[GS_LEGACY_V11_FIELDS-1]=fnv1a_test((const unsigned char*)legacy11,sizeof(legacy11)-4);
+  GyroStickSettings recovered11={0};
+  assert(gs_upgrade_v11_settings(legacy11,sizeof(legacy11),&recovered11));
+  save11.mouse_left_button=1;gs_seal_settings(&save11);
+  assert(memcmp(&save11,&recovered11,sizeof(save11))==0);
+  recovered11.mouse_gain_pct=1200;gs_seal_settings(&recovered11);assert(gs_validate_settings(&recovered11));
+  recovered11.mouse_gain_pct=1201;gs_seal_settings(&recovered11);assert(!gs_validate_settings(&recovered11));
+  recovered11.mouse_gain_pct=400;recovered11.mouse_left_button=0;
+  gs_seal_settings(&recovered11);assert(!gs_validate_settings(&recovered11));
+  recovered11.mouse_button=recovered11.mouse_left_button=GS_MOUSE_BUTTON_OFF;
+  gs_seal_settings(&recovered11);assert(gs_validate_settings(&recovered11));
+  legacy11[9]^=1;assert(!gs_upgrade_v11_settings(legacy11,sizeof(legacy11),&recovered11));
+  puts("PASS v11 migration: preserved right button, new left button, gain limits, no duplicate mapping");
 
   // Ring structure status metadata must reject corrupted indices.
   GyroStickStatus ring={0};

@@ -39,7 +39,7 @@ static GyroStickSettings gs_legacy_defaults(void) {
     s.stick_gain_pct=100;s.stick_release_ms=0;s.accel_boost=0;
     s.invert_x=0;s.invert_y=1;
     s.target_stick=GS_STICK_RIGHT;
-    s.mouse_gain_pct=100;s.mouse_button=0;s.mouse_toggle=0;
+    s.mouse_gain_pct=100;s.mouse_button=0;s.mouse_toggle=0;s.mouse_left_button=1;
     s.auto_calibrate=1;s.cursor_stick_gain_pct=s.stick_gain_pct;s.cursor_shape=s.deadzone_shape;
     gs_seal_settings(&s);
     return s;
@@ -58,6 +58,7 @@ GyroStickSettings gs_default_settings(void) {
     s.cursor_gain_x_pct=110;s.cursor_gain_y_pct=70;
     s.cursor_fast_pct=90;s.cursor_anti_deadzone=9800;
     s.cursor_stick_gain_pct=150;s.cursor_shape=1;
+    s.mouse_button=1;s.mouse_left_button=0;
     gs_seal_settings(&s);
     return s;
 }
@@ -90,7 +91,9 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        s->stick_gain_pct>=50 && s->stick_gain_pct<=250 &&
        s->stick_release_ms<=200 && s->accel_boost<=100 &&
        s->invert_x<=1 && s->invert_y<=1 && s->target_stick<=GS_TARGET_MOUSE &&
-       s->mouse_gain_pct>=25 && s->mouse_gain_pct<=400 && s->mouse_button<=3 && s->mouse_toggle<=1 &&
+       s->mouse_gain_pct>=25 && s->mouse_gain_pct<=GS_MOUSE_GAIN_MAX &&
+       s->mouse_button<=GS_MOUSE_BUTTON_OFF && s->mouse_left_button<=GS_MOUSE_BUTTON_OFF &&
+       (s->mouse_button==GS_MOUSE_BUTTON_OFF || s->mouse_button!=s->mouse_left_button) && s->mouse_toggle<=1 &&
        s->hud_stick<=1 && s->hud_clock<=1 && s->auto_calibrate<=1 &&
        s->cursor_stick_gain_pct>=50 && s->cursor_stick_gain_pct<=250 && s->cursor_shape<=1 &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
@@ -225,6 +228,23 @@ bool gs_upgrade_v10_settings(const void *data,uint32_t bytes,GyroStickSettings *
     memcpy(&s,old,offsetof(GyroStickSettings,hud_stick));
     s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
     s.cursor_stick_gain_pct=s.stick_gain_pct;s.cursor_shape=s.deadzone_shape;
+    if(s.mouse_button>3 || s.mouse_gain_pct>400)return false;
+    s.mouse_left_button=s.mouse_button==1?0:1;
+    gs_seal_settings(&s);
+    if(!gs_validate_settings(&s))return false;
+    *output=s;return true;
+}
+bool gs_upgrade_v11_settings(const void *data,uint32_t bytes,GyroStickSettings *output) {
+    if(!data||!output||bytes!=GS_LEGACY_V11_FIELDS*4)return false;
+    uint32_t old[GS_LEGACY_V11_FIELDS];
+    memcpy(old,data,sizeof(old));
+    if(old[0]!=GS_CONFIG_MAGIC||old[1]!=11||old[2]!=sizeof(old)||
+       old[GS_LEGACY_V11_FIELDS-1]!=fnv1a((const unsigned char*)old,sizeof(old)-4))return false;
+    GyroStickSettings s=gs_legacy_defaults();
+    memcpy(&s,old,offsetof(GyroStickSettings,mouse_left_button));
+    if(s.mouse_button>3 || s.mouse_gain_pct>400)return false;
+    s.mouse_left_button=s.mouse_button==1?0:1;
+    s.version=GS_CONFIG_VERSION;s.bytes=sizeof(s);
     gs_seal_settings(&s);
     if(!gs_validate_settings(&s))return false;
     *output=s;return true;
@@ -241,6 +261,6 @@ bool gs_validate_status(const GyroStickStatus *s) {
         s->trace_mode<=3 && s->trace_peak_radius<=32767 &&
         s->live_target<=GS_TARGET_MOUSE && s->live_pad<=1 && s->live_sensor<=1 &&
         s->live_key_down<=1 && s->live_mouse_virtual<=1 && s->live_mouse_native<=1 && s->live_mouse_right<=1 &&
-        s->live_mouse_activated<=1 &&
+        s->live_mouse_activated<=1 && s->live_mouse_left<=1 && s->live_mouse_left_down<=1 &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickStatus,checksum));
 }

@@ -280,8 +280,9 @@ void HidSharedMemoryEntry::Tick() {
                              gs_math.calibration_state==2 &&
                              gs_math.count && now>=gs_math.latest_ms &&
                              now-gs_math.latest_ms<=50;
-        const u64 keys[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
-        const u64 key=keys[gs_cfg.mouse_button];
+        const u64 keys[5]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR,0};
+        const u64 key=keys[gs_cfg.mouse_button],left_key=keys[gs_cfg.mouse_left_button];
+        const u64 mouse_keys=key|left_key;
         constexpr u64 gs_menu=HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Up;
         constexpr u64 tesla_menu=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Up|HidNpadButton_StickR;
         const u64 buttons=native_pad.buttons;
@@ -289,14 +290,14 @@ void HidSharedMemoryEntry::Tick() {
         // a partial shoulder+Up chord. Pass the original controller buttons.
         const bool chord=(buttons&GS_TRIGGER_COMBO)==GS_TRIGGER_COMBO ||
             (buttons&gs_menu)==gs_menu || (buttons&tesla_menu)==tesla_menu ||
-            ((buttons&HidNpadButton_Up) && (buttons&key));
+            ((buttons&HidNpadButton_Up) && (buttons&mouse_keys));
         gs_mouse_motion.step(now,vx,-vy,gs_cfg.mouse_gain_pct,
                              (buttons&key)!=0,
-                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord);
+                             gs_cfg.mouse_toggle!=0,motion_ok&&!chord,(buttons&left_key)!=0);
         gs_mouse_virtual=gs_publish_mouse(now);
         // Do not swallow the game's shoulder button until the system accepts
         // the virtual mouse AND a usable calibrated sensor is available.
-        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord)gs_mouse_mask=key;
+        if(gs_mouse_virtual && gs_mouse_activated && motion_ok && !chord)gs_mouse_mask=mouse_keys;
     } else gs_release_mouse();
     // The operating system now publishes mouse samples. Mirror its entire
     // native LIFO with the original guard/sequence; never synthesize a ring.
@@ -306,10 +307,11 @@ void HidSharedMemoryEntry::Tick() {
     gs_live.live_target=gs_cfg.target_stick;
     gs_live.live_pad=have_pad;
     gs_live.live_sensor=gs_math.count && now>=gs_math.latest_ms && now-gs_math.latest_ms<=50;
-    const u64 keys_mouse[4]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR};
+    const u64 keys_mouse[5]={HidNpadButton_L,HidNpadButton_R,HidNpadButton_ZL,HidNpadButton_ZR,0};
     const u64 keys_stick[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
     const u64 key=gs_cfg.target_stick==GS_TARGET_MOUSE?keys_mouse[gs_cfg.mouse_button]:keys_stick[gs_cfg.cursor_button];
     gs_live.live_key_down=have_pad && (native_pad.buttons&key);
+    gs_live.live_mouse_left_down=have_pad && gs_cfg.target_stick==GS_TARGET_MOUSE && (native_pad.buttons&keys_mouse[gs_cfg.mouse_left_button]);
     gs_live.live_native_x=native_x;gs_live.live_native_y=native_y;
     gs_live.live_output_x=fresh?adjusted_x:native_x;
     gs_live.live_output_y=fresh?adjusted_y:native_y;
@@ -319,6 +321,7 @@ void HidSharedMemoryEntry::Tick() {
     auto *published_view=static_cast<const HidSharedMemory *>(shmemGetAddr(&fake));
     const bool published_ok=read_latest(published_view->mouse.lifo,published);
     gs_live.live_mouse_right=published_ok && (published.buttons&HidMouseButton_Right);
+    gs_live.live_mouse_left=published_ok && (published.buttons&HidMouseButton_Left);
     gs_live.live_mouse_x=published.x;gs_live.live_mouse_y=published.y;
     gs_live.live_mouse_dx=published.delta_x;gs_live.live_mouse_dy=published.delta_y;
     gs_live.live_mouse_sample=static_cast<u32>(published.sampling_number);

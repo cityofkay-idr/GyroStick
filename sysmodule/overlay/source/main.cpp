@@ -27,7 +27,8 @@ bool read_cfg() {
         cfg=temp;return true;
     }
     GyroStickSettings upgraded{};
-    if(gs_upgrade_v10_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+    if(gs_upgrade_v11_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
+       gs_upgrade_v10_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v9_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v8_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
        gs_upgrade_v7_settings(&temp,static_cast<uint32_t>(bytes),&upgraded) ||
@@ -152,7 +153,8 @@ bool read_profile(unsigned slot) {
     fclose(f);
     if(!(bytes==sizeof(value)&&gs_validate_settings(&value))) {
         GyroStickSettings migrated{};
-        if(!(gs_upgrade_v10_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+        if(!(gs_upgrade_v11_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
+             gs_upgrade_v10_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v9_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v8_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
              gs_upgrade_v7_settings(&value,static_cast<uint32_t>(bytes),&migrated) ||
@@ -221,7 +223,7 @@ public:
             line(208,std::string("Системный HID: ")+(status.live_mouse_native?"ON":"OFF"));
             line(236,"X "+std::to_string(status.live_mouse_x)+"  Y "+std::to_string(status.live_mouse_y));
             line(264,"dX "+std::to_string(status.live_mouse_dx)+"  dY "+std::to_string(status.live_mouse_dy));
-            line(292,std::string("ПКМ (HID): ")+(status.live_mouse_right?"ON":"OFF"));
+            line(292,std::string("ЛКМ: ")+(status.live_mouse_left?"ON":"OFF")+"  ПКМ: "+(status.live_mouse_right?"ON":"OFF"));
             line(320,"HID # "+std::to_string(status.live_mouse_sample)+
                      "  attr "+std::to_string(status.live_mouse_attributes));
             line(354,"AutoPilot: "+std::to_string(status.live_mouse_result));
@@ -399,7 +401,7 @@ bool fresh_status() {
 }
 std::string mode_name(unsigned v) {return v==GS_TARGET_MOUSE?"Мышь":v==GS_STICK_LEFT?"LS":"RS";}
 std::string shape_name(unsigned v){return v?"По осям":"Круг";}
-std::string mouse_key_name(unsigned v){static const char *n[]={"L","R","ZL","ZR"};return n[v%4];}
+std::string mouse_key_name(unsigned v){static const char *n[]={"L","R","ZL","ZR","OFF"};return n[v<=4?v:4];}
 std::string axis_name(unsigned v){return v==0?"X":v==1?"Y":"Z";}
 std::string pct(unsigned v){return std::to_string(v)+"%";}
 std::string ms(unsigned v){return std::to_string(v)+" мс";}
@@ -563,13 +565,34 @@ public:
             number(list,"Быстрый поворот",cfg.cursor_fast_pct,0,300,15,pct);
             heading(list,"Действует только при удержании");
             break;
-        case Page::Mouse:
-            cycle(list,"Правая кнопка мыши",cfg.mouse_button,4,mouse_key_name);
+        case Page::Mouse: {
+            auto *left=new Item("Левая кнопка мыши",mouse_key_name(cfg.mouse_left_button));
+            auto *right=new Item("Правая кнопка мыши",mouse_key_name(cfg.mouse_button));
+            auto remap=[left,right](bool is_left,u64 k){
+                if(!action_key(k))return false;
+                const auto old=cfg;
+                if(Clock::now()-last_save>std::chrono::seconds(1) && fresh_status())cfg.active=status.active;
+                auto &a=is_left?cfg.mouse_left_button:cfg.mouse_button;
+                auto &b=is_left?cfg.mouse_button:cfg.mouse_left_button;
+                const auto next=(a+1)%5;
+                // A collision swaps the assignments, never duplicates a physical key.
+                if(next!=GS_MOUSE_BUTTON_OFF && next==b)b=a;
+                a=next;
+                if(!save_cfg())cfg=old;else last_save=Clock::now();
+                left->setValue(mouse_key_name(cfg.mouse_left_button));
+                right->setValue(mouse_key_name(cfg.mouse_button));
+                return true;
+            };
+            left->setClickListener([remap](u64 k){return remap(true,k);});
+            right->setClickListener([remap](u64 k){return remap(false,k);});
+            list->addItem(left);list->addItem(right);
             cycle(list,"Действие ПКМ",cfg.mouse_toggle,2,[](unsigned v){return v?"Переключатель":"Удержание";});
-            number(list,"Чувствительность мыши",cfg.mouse_gain_pct,25,400,25,pct);
-            heading(list,"ПКМ заменяет выбранную кнопку");
+            number(list,"Чувствительность мыши",cfg.mouse_gain_pct,25,GS_MOUSE_GAIN_MAX,25,pct);
+            heading(list,"ЛКМ: удержание; OFF: без подмены");
+            heading(list,"При совпадении кнопки меняются местами");
             heading(list,"Для USB-мыши выключите режим");
             break;
+        }
         case Page::Movement: {
             for(bool y:{false,true}) {
             heading(list,y?"Ось Y":"Ось X");
@@ -686,7 +709,7 @@ public:
             r->drawString(key.c_str(),false,77,50,15,color(0xFFFF));
             std::string value="Нет данных";
             if(have_status) {
-                if(target==GS_TARGET_MOUSE)value=status.live_mouse_right?"ПКМ ON":"ПКМ OFF";
+                if(target==GS_TARGET_MOUSE)value=std::string(status.live_mouse_left?"ЛКМ ON":"ЛКМ OFF")+(status.live_mouse_right?" / ПКМ ON":" / ПКМ OFF");
                 else value=std::to_string(status.virtual_radius*100/32767)+"%";
                 if(status.calibration_state==1)value="CAL...";
             }

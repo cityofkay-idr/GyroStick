@@ -7,12 +7,15 @@ extern "C" {
 #endif
 
 #define GS_CONFIG_MAGIC UINT32_C(0x47595335)
-#define GS_CONFIG_VERSION 11U
+#define GS_CONFIG_VERSION 12U
+#define GS_LEGACY_V11_FIELDS 56U
+#define GS_MOUSE_GAIN_MAX 1200U
+#define GS_MOUSE_BUTTON_OFF 4U
 #define GS_LEGACY_V10_FIELDS 51U
-#define GS_STATUS_VERSION 12U
+#define GS_STATUS_VERSION 13U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings.bin"
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status.bin"
-#define GS_SETTINGS_FIELDS 56U
+#define GS_SETTINGS_FIELDS 57U
 #define GS_LEGACY_V9_FIELDS 48U
 #define GS_LEGACY_V8_FIELDS 47U
 #define GS_STICK_RIGHT 0U
@@ -73,11 +76,12 @@ typedef struct {
     uint32_t cursor_anti_deadzone;// 0..32000; cursor-specific game threshold
     uint32_t diagnostics_on;      // 0/1, capture a short stick trace on demand
     uint32_t target_stick;      // 0=right, 1=left; selected physical and virtual stick
-    uint32_t mouse_gain_pct;    // 25..400; 100 = 1000 mouse units/radian
-    uint32_t mouse_button;      // 0=L, 1=R, 2=ZL, 3=ZR
+    uint32_t mouse_gain_pct;    // 25..1200; 100 = 6000 nominal mouse units/radian
+    uint32_t mouse_button;      // RMB: 0=L, 1=R, 2=ZL, 3=ZR, 4=off
     uint32_t mouse_toggle;      // 0=hold, 1=toggle on press edge
     uint32_t hud_stick,hud_clock,auto_calibrate;
     uint32_t cursor_stick_gain_pct,cursor_shape;
+    uint32_t mouse_left_button; // LMB, same mapping as RMB, hold only
     uint32_t checksum;         // FNV1a over all previous bytes
 } GyroStickSettings;
 
@@ -111,6 +115,7 @@ typedef struct {
     int32_t live_mouse_x,live_mouse_y,live_mouse_dx,live_mouse_dy;
     uint32_t live_mouse_sample,live_mouse_attributes;
     uint32_t live_mouse_result,live_mouse_activation_result,live_mouse_activated;
+    uint32_t live_mouse_left,live_mouse_left_down;
     uint32_t checksum;
 } GyroStickStatus;
 
@@ -125,6 +130,7 @@ bool gs_upgrade_v7_settings(const void *old_data, uint32_t bytes, GyroStickSetti
 bool gs_upgrade_v8_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
 bool gs_upgrade_v9_settings(const void *old_data, uint32_t bytes, GyroStickSettings *output);
 bool gs_upgrade_v10_settings(const void *,uint32_t,GyroStickSettings *);
+bool gs_upgrade_v11_settings(const void *,uint32_t,GyroStickSettings *);
 void gs_seal_status(GyroStickStatus *);
 bool gs_validate_status(const GyroStickStatus *);
 #ifdef __cplusplus

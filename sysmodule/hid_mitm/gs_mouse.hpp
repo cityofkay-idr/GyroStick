@@ -10,11 +10,11 @@ struct GsMouseMotion {
     int32_t x=640,y=360,dx=0,dy=0;
     double fx=0,fy=0;
     uint64_t last_ms=0;
-    bool right=false,was_down=false,armed=false;
+    bool right=false,left=false,was_down=false,armed=false,left_armed=false;
     void reset() {
-        dx=dy=0;fx=fy=0;last_ms=0;right=was_down=armed=false;
+        dx=dy=0;fx=fy=0;last_ms=0;right=left=was_down=armed=left_armed=false;
     }
-    void step(uint64_t now,int32_t vx,int32_t vy,uint32_t gain,bool down,bool toggle,bool valid) {
+    void step(uint64_t now,int32_t vx,int32_t vy,uint32_t gain,bool down,bool toggle,bool valid,bool left_down=false) {
         dx=dy=0;
         if(!valid) {reset();return;}
         if(!armed) {
@@ -25,8 +25,11 @@ struct GsMouseMotion {
             else right=down;
             was_down=down;
         }
+        // LMB always follows the physical button; require release after reset.
+        if(!left_armed && !left_down)left_armed=true;
+        left=left_armed && left_down;
         if(last_ms && now>=last_ms && now-last_ms<=50) {
-            const double scale=double(now-last_ms)*double(gain)/100000.0;
+            const double scale=6.0*double(now-last_ms)*double(gain)/100000.0;
             fx+=vx*scale;fy+=vy*scale;
             dx=static_cast<int32_t>(fx);dy=static_cast<int32_t>(fy);
             fx-=dx;fy-=dy;
