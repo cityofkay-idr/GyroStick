@@ -94,6 +94,16 @@ int main(void) {
     /* No second use of the same hardware report. */
     GsMotion duplicate={.timestamp_ms=190,.wy=1,.az=1,.valid=true};
     assert(!gs_math_push(&m,&duplicate));
+    /* Distinct hardware reports can arrive within the same wall millisecond. */
+    c=config();c.smoothing_ms=20;gs_seal_settings(&c);init(&m);
+    GsMotion same_ms={.timestamp_ms=200,.wy=.01f,.az=1,.valid=true,.sensor_dt_s=.0005f,.report_id=1};
+    assert(gs_math_push(&m,&same_ms));apply(&m,&c,200,0,0,&x,&y);
+    same_ms.report_id=2;same_ms.wy=.02f;
+    assert(gs_math_push(&m,&same_ms));apply(&m,&c,200,0,0,&u,&v);
+    assert(m.rate_filter.count==2&&u>x&&v==0);
+    assert(!gs_math_push(&m,&same_ms));
+    apply(&m,&c,200,0,0,&x,&y);assert(x==u&&m.rate_filter.count==2);
+    same_ms.report_id=1;assert(!gs_math_push(&m,&same_ms));
     /* Bias removal and restart retain accepted bias, not stale motion. */
     init(&m);m.gyro_bias[1]=.02f;m.calibration_state=2;
     gs_math_restart_motion(&m);assert(m.precision_kernel&&m.calibration_state==2&&m.count==0);
