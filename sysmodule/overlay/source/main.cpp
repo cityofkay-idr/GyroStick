@@ -51,6 +51,22 @@ bool read_status() {
     if(good&&gs_validate_status(&tmp)){status=tmp;return true;}
     return false;
 }
+// Commit a completed temporary file. Never rotate an invalid primary over
+// its recovery copy, and never delete an unreadable primary after I/O failure.
+bool replace_validated_file(const std::string &path,const std::string &tmp,
+                            bool primary_valid,bool replaceable) {
+    const std::string backup=path+".bak";
+    if(!replaceable){remove(tmp.c_str());return false;}
+    if(primary_valid) {
+        if(remove(backup.c_str())!=0 && errno!=ENOENT){remove(tmp.c_str());return false;}
+        if(rename(path.c_str(),backup.c_str())!=0){remove(tmp.c_str());return false;}
+    } else if(remove(path.c_str())!=0 && errno!=ENOENT){remove(tmp.c_str());return false;}
+    if(rename(tmp.c_str(),path.c_str())!=0){remove(tmp.c_str());return false;}
+    return true;
+}
+bool remove_if_present(const std::string &path) {
+    return remove(path.c_str())==0 || errno==ENOENT;
+}
 bool save_cfg() {
     mkdir("sdmc:/config",0777);
     mkdir("sdmc:/config/gyrostick",0777);
@@ -65,24 +81,10 @@ bool save_cfg() {
     if(!ok){remove(tmp);return false;}
     // FAT rename is not guaranteed atomic on a crash, but the checksum
     // rejects a partial/invalid configuration and the module uses last good.
-    const std::string backup=std::string(GS_CONFIG_PATH)+".bak";
     GyroStickSettings previous{};
     bool replaceable=false;
     const bool primary_valid=read_valid_cfg(GS_CONFIG_PATH,previous,&replaceable);
-    if(!replaceable){remove(tmp);return false;} 
-    if(primary_valid) {
-        if(remove(backup.c_str())!=0 && errno!=ENOENT){remove(tmp);return false;}
-        if(rename(GS_CONFIG_PATH,backup.c_str())!=0){remove(tmp);return false;}
-    } else {
-        // An invalid primary must never replace the last valid backup.
-        // A primary with an I/O error is rejected above, not deleted.
-        if(remove(GS_CONFIG_PATH)!=0 && errno!=ENOENT){remove(tmp);return false;}
-    }
-    if(rename(tmp,GS_CONFIG_PATH)!=0){
-        // Leave any valid backup at its recovery path; both readers support it.
-        remove(tmp);return false;
-    }
-    return true;
+    return replace_validated_file(GS_CONFIG_PATH,tmp,primary_valid,replaceable);
 }
 std::string source_string(unsigned source) {
     if(source==1)return "Joy-Con";
@@ -96,22 +98,33 @@ std::string profile_name_path(unsigned slot) {
     return "sdmc:/config/gyrostick/profile-v15-"+
            std::to_string(slot)+".name";
 }
+bool valid_profile_name(const std::string &name) {
+    return !name.empty() && name.size()<=48 &&
+        name.find('\0')==std::string::npos && name.find('\n')==std::string::npos &&
+        name.find('\r')==std::string::npos;
+}
+bool read_valid_profile_name(const std::string &path,std::string &value,bool *replaceable=nullptr) {
+    if(replaceable)*replaceable=false;
+    FILE *f=fopen(path.c_str(),"rb");
+    if(!f){if(replaceable)*replaceable=errno==ENOENT;return false;}
+    char buf[65]{};
+    const size_t bytes=fread(buf,1,64,f);
+    const bool read_ok=!ferror(f),close_ok=fclose(f)==0;
+    if(!read_ok || !close_ok)return false;
+    if(replaceable)*replaceable=true;
+    const std::string name(buf,bytes);
+    if(!valid_profile_name(name))return false;
+    value=name;return true;
+}
 std::string read_profile_name(unsigned slot) {
     if(slot<1||slot>4)return "Профиль";
     const std::string path=profile_name_path(slot);
-    FILE *f=fopen(path.c_str(),"rb");
-    if(!f)return "Профиль "+std::to_string(slot);
-    char buf[65]{};
-    const size_t bytes=fread(buf,1,64,f);
-    fclose(f);
-    if(!bytes || bytes>48)return "Профиль "+std::to_string(slot);
-    for(size_t i=0;i<bytes;i++)
-        if(buf[i]==0||buf[i]=='\n'||buf[i]=='\r')
-            return "Профиль "+std::to_string(slot);
-    return std::string(buf,bytes);
+    std::string name;
+    if(read_valid_profile_name(path,name)||read_valid_profile_name(path+".bak",name))return name;
+    return "Профиль "+std::to_string(slot);
 }
 bool write_profile_name(unsigned slot,const std::string &name) {
-    if(slot<1||slot>4 || name.empty() || name.size()>48)return false;
+    if(slot<1||slot>4 || !valid_profile_name(name))return false;
     mkdir("sdmc:/config",0777);
     mkdir("sdmc:/config/gyrostick",0777);
     const std::string path=profile_name_path(slot);
@@ -121,9 +134,10 @@ bool write_profile_name(unsigned slot,const std::string &name) {
     bool ok=fwrite(name.data(),1,name.size(),f)==name.size();
     ok=fclose(f)==0&&ok;
     if(!ok){remove(tmp.c_str());return false;}
-    remove(path.c_str());
-    if(rename(tmp.c_str(),path.c_str())!=0){remove(tmp.c_str());return false;}
-    return true;
+    std::string previous;
+    bool replaceable=false;
+    const bool primary_valid=read_valid_profile_name(path,previous,&replaceable);
+    return replace_validated_file(path,tmp,primary_valid,replaceable);
 }
 std::string profile_path(unsigned slot) {
     return "sdmc:/config/gyrostick/profile-v15-"+
@@ -135,6 +149,7 @@ bool write_profile(unsigned slot) {
     mkdir("sdmc:/config/gyrostick",0777);
     GyroStickSettings stored=cfg;
     gs_seal_settings(&stored);
+    if(!gs_validate_settings(&stored))return false;
     const std::string path=profile_path(slot);
     const std::string temp=path+".tmp";
     FILE *f=fopen(temp.c_str(),"wb");
@@ -142,22 +157,16 @@ bool write_profile(unsigned slot) {
     bool ok=fwrite(&stored,1,sizeof(stored),f)==sizeof(stored);
     ok=fclose(f)==0 && ok;
     if(!ok){remove(temp.c_str());return false;}
-    remove(path.c_str());
-    if(rename(temp.c_str(),path.c_str())!=0){
-        remove(temp.c_str());return false;
-    }
-    return true;
+    GyroStickSettings previous{};
+    bool replaceable=false;
+    const bool primary_valid=read_valid_cfg(path.c_str(),previous,&replaceable);
+    return replace_validated_file(path,temp,primary_valid,replaceable);
 }
 bool read_profile(unsigned slot) {
     if(slot<1 || slot>4)return false;
     const std::string path=profile_path(slot);
-    FILE *f=fopen(path.c_str(),"rb");
-    if(!f)return false;
     GyroStickSettings value{};
-    const size_t bytes=fread(&value,1,sizeof(value),f);
-    const bool exact=fgetc(f)==EOF&&!ferror(f);
-    fclose(f);
-    if(!exact||bytes!=sizeof(value)||!gs_validate_settings(&value))return false;
+    if(!read_valid_cfg(path.c_str(),value)&&!read_valid_cfg((path+".bak").c_str(),value))return false;
     const GyroStickSettings previous=cfg;
     value.active=cfg.active;
     value.generation=cfg.generation; // save_cfg increments for HID reload
@@ -420,9 +429,10 @@ bool commit_field(uint32_t &field,uint32_t value,bool active_edit=false) {
     last_save=Clock::now();return true;
 }
 bool profile_exists(unsigned slot) {
-    FILE *f=fopen(profile_path(slot).c_str(),"rb");
-    if(!f)return false;
-    fclose(f);return true;
+    if(slot<1||slot>4)return false;
+    const std::string path=profile_path(slot);
+    GyroStickSettings value{};
+    return read_valid_cfg(path.c_str(),value)||read_valid_cfg((path+".bak").c_str(),value);
 }
 bool action_key(u64 k) {return (k&HidNpadButton_A) && !(k&HidNpadButton_B);}
 Item *action(List *l,const std::string &name,const std::string &value,std::function<void()> fn) {
@@ -678,9 +688,15 @@ public:
             });
             action(list,"Переименовать","A",[this]{tsl::changeTo<ProfileRenameGui>(slot);});
             confirm(list,"Удалить профиль",[this]{
-                const bool ok=remove(profile_path(slot).c_str())==0;
-                if(ok){remove(profile_name_path(slot).c_str());if(active_profile==slot)active_profile=0;rebuild_pending=true;}
-                return ok;
+                const std::string path=profile_path(slot),name=profile_name_path(slot);
+                // Delete recovery first so a deleted slot cannot reappear.
+                const bool ok=remove_if_present(path+".bak") && remove_if_present(path);
+                if(ok){
+                    const bool name_ok=remove_if_present(name+".bak") && remove_if_present(name);
+                    if(active_profile==slot)active_profile=0;
+                    rebuild_pending=true;return name_ok;
+                }
+                return false;
             });
             break;
         case Page::GS:
