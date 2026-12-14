@@ -234,7 +234,7 @@ void HidSharedMemoryEntry::Tick() {
                 else if(new_precision_sample)calibrated=gs_precision_cal.observe(
                     v.timestamp_ms,v.sensor_dt_s,v.wx,v.wy,v.wz,v.ax,v.ay,v.az,
                     gs_math.gyro_bias,gs_math.calibration_state==2,true,gs_auto.bias,
-                    gs_precision_request.manual);
+                    gs_precision_request.manual,v.report_id);
                 if(calibrated){gs_auto.pending=false;gs_auto.last_done=v.timestamp_ms;gs_auto.clear_samples();}
             }
             if(calibrated) {
@@ -242,7 +242,7 @@ void HidSharedMemoryEntry::Tick() {
                 gs_math.calibration_state=2;gs_math.filtering=false;
                 gs_math.yaw_reference_valid=false;
                 gs_p_reset(&gs_math.rate_filter);
-                gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
+                gs_math.previous_sample_ms=0;gs_math.previous_report_id=0;gs_math.precision_accel=0;
             }
         }
         else if(gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_precision_cal.reset();
@@ -286,7 +286,7 @@ void HidSharedMemoryEntry::Tick() {
     } else if(was_test) {
         // Restore ordinary processing on the next sample, no retained test signal.
         gs_math.filtering=false;
-        gs_p_reset(&gs_math.rate_filter);gs_math.previous_sample_ms=0;gs_math.precision_accel=0;
+        gs_p_reset(&gs_math.rate_filter);gs_math.previous_sample_ms=0;gs_math.previous_report_id=0;gs_math.precision_accel=0;
     }
     gs_diag_cursor=cursor_held;
     gs_live.live_sense_x=effective.sense_x;gs_live.live_sense_y=effective.sense_y;
