@@ -14,7 +14,7 @@ function runPrecisionBench(){
   if(a>=1)f.h=[];
   else {
    if(f.valid&&n>=threshold*.5&&x*f.out[0]+y*f.out[1]<0)f.h=[];
-   f.h.unshift([x,y,dt]);f.h=f.h.slice(0,256);
+   f.h.unshift([x,y,dt]);f.h=f.h.slice(0,400);
    let sx=0,sy=0,total=0;
    for(const [u,v,d] of f.h){if(total>=w)break;const z=Math.min(d,w-total);sx+=u*z;sy+=v*z;total+=z;}
    if(total>0){x=x*a+(1-a)*sx/total;y=y*a+(1-a)*sy/total;}
