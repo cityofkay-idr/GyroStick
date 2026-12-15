@@ -12,6 +12,7 @@ bool gs_patch_enabled=false;
 s32 gs_delta_x=0, gs_delta_y=0;
 s32 gs_absolute_x=0,gs_absolute_y=0;
 u64 gs_patch_sample=0;
+u32 gs_patch_races=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
