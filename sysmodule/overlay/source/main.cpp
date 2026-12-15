@@ -267,7 +267,7 @@ public:
             line(438,std::string("Блокировка движения: ")+(status.live_mouse_clutch?"ON":"OFF"));
         } else {
             line(194,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
-            line(222,"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y));
+            line(222,status.fresh?"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y):"Нет подтверждённого HID");
             line(250,"GS X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
             line(278,"ST "+std::to_string(status.live_st_gain)+"%   GS/ST AD "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
             line(306,"Фильтр "+std::to_string(cfg.smoothing_ms)+" мс; порог "+std::to_string(cfg.deadzone_mrad)+" мрад/с");
@@ -281,7 +281,7 @@ public:
                 r->drawCircle(px,py,6,true,color(c));
             };
             point(status.live_native_x,status.live_native_y,0xFFB5);
-            point(status.live_output_x,status.live_output_y,0xA5F9);
+            if(status.fresh)point(status.live_output_x,status.live_output_y,0xA5F9);
             line(486,"Жёлтый: ST   Зелёный: выход GS/ST");
         }
         line(522,"HID кнопка / данные игры раздельно");
@@ -637,7 +637,7 @@ public:
         const auto now=Clock::now();
         if(now-last>=std::chrono::milliseconds(200) && overlay_visible.load()){
             last=now;write_test(value);if(!overlay_visible.load())stop_test();
-            const bool valid=fresh_status() && status.live_test && status.live_target==cfg.target_stick;
+            const bool valid=fresh_status() && status.fresh && status.live_test && status.live_target==cfg.target_stick;
             if(actual)actual->setValue(valid?std::to_string(status.live_output_x)+" / "+std::to_string(status.live_output_y):"Нет подтверждения");
         }
     }
@@ -943,7 +943,7 @@ public:
             const int cx=42,cy=48,rad=27;
             r->drawCircle(cx,cy,rad,false,color(0xFCCC));
             r->drawRect(cx-rad,cy,rad*2,1,color(0x9888));r->drawRect(cx,cy-rad,1,rad*2,color(0x9888));
-            if(have_status&&status.active) {
+            if(have_status&&status.active&&status.fresh) {
                 const int x=cx+std::clamp(status.live_output_x,-32767,32767)*rad/32767;
                 const int y=cy-std::clamp(status.live_output_y,-32767,32767)*rad/32767;
                 r->drawCircle(x,y,4,true,color(0xA5F9));
@@ -960,7 +960,7 @@ public:
                     if(status.live_mouse_clutch)value="БЛОКИРОВКА";
                     else value=std::string(status.live_mouse_left?"ЛКМ ON":"ЛКМ OFF")+(status.live_mouse_right?" / ПКМ ON":" / ПКМ OFF");
                 }
-                else value="HID "+std::to_string(status.virtual_radius*100/32767)+"%";
+                else value=status.fresh?"HID "+std::to_string(status.virtual_radius*100/32767)+"%":"Нет HID";
                 if(status.calibration_state==1)value="CAL...";
             }
             r->drawString(value.c_str(),false,77,70,15,color(0xFFFF));
