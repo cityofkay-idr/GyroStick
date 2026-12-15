@@ -128,6 +128,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     const float physical_mag=hypotf((float)px,(float)py);
     m->last_output_radius=physical_mag;
     m->last_input_mrad=0;
+    m->diag_mapped_x=m->diag_mapped_y=m->diag_filtered_x=m->diag_filtered_y=m->diag_cut_x=m->diag_cut_y=0;
 
     const float engage=(float)config->stick_gate;
     const float release=engage*0.60f; // hysteresis prevents jitter at the border
@@ -236,11 +237,14 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->previous_sample_ms && sample->timestamp_ms>m->previous_sample_ms?
             (float)(sample->timestamp_ms-m->previous_sample_ms)/1000.0f:0.005f;
         const uint64_t report_id=sample->report_id?sample->report_id:sample->timestamp_ms;
-        gs_p_filter_report(&m->rate_filter,sample->timestamp_ms,report_id,dt,
-                    config->smoothing_ms/1000.0f,5.0f*GS_RAD_PER_DEG,&x,&y);
-        const float mag=hypotf(x,y);
         const float dead=config->deadzone_mrad/1000.0f;
-        gs_p_cutoff(&x,&y,dead,dead*2.0f);
+        m->diag_mapped_x=x;m->diag_mapped_y=y;
+        gs_p_filter_report(&m->rate_filter,sample->timestamp_ms,report_id,dt,
+                    config->smoothing_ms/1000.0f,5.0f*GS_RAD_PER_DEG,dead,&x,&y);
+        const float mag=hypotf(x,y);
+        m->diag_filtered_x=x;m->diag_filtered_y=y;
+        gs_p_soft_cutoff(&x,&y,dead);
+        m->diag_cut_x=x;m->diag_cut_y=y;
         if(!m->previous_report_id || report_id!=m->previous_report_id) {
             m->precision_accel=m->previous_report_id && dt>0 && dt<=0.05f?
                 gs_p_clamp(hypotf(x-m->previous_x,y-m->previous_y)/(dt*4320.0f*GS_RAD_PER_DEG),0,1):0;
