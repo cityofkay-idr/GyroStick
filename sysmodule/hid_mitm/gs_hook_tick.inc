@@ -155,7 +155,7 @@ void HidSharedMemoryEntry::Tick() {
                                 (v.attributes&HidSixAxisSensorAttribute_IsConnected);
                         };
                         if(read_at(tail,verify)&&verify.sampling_number==motion.sampling_number) {
-                            for(size_t j=1;j<available && j<cap && motion.sampling_number-j>gs_precision_seq;j++) {
+                            for(size_t j=1;j<available && j<cap && motion.sampling_number>j && motion.sampling_number-j>gs_precision_seq;j++) {
                                 HidSixAxisSensorState v{};
                                 if(!read_at((tail+cap-j)%cap,v) || v.sampling_number!=motion.sampling_number-j)break;
                                 reports[count++]=v;
