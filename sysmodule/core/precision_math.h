@@ -30,7 +30,7 @@ static inline void gs_p_reset(GsRateFilter *f) { memset(f,0,sizeof(*f)); }
 // GyroStick modification: normalized convex blend, intentional reversal guard.
 // Small movements averaged; large movements use the immediate component.
 static inline void gs_p_filter_report(GsRateFilter *f,uint64_t stamp,uint64_t report_id,float dt,float window,
-                              float threshold,float *x,float *y) {
+                              float threshold,float reverse_threshold,float *x,float *y) {
     if(f->valid && report_id==f->report_id){*x=f->x;*y=f->y;return;}
     if(f->valid && (report_id<f->report_id || stamp<f->stamp || stamp-f->stamp>50))gs_p_reset(f);
     if(!isfinite(dt)||dt<=0||dt>0.05f) {gs_p_reset(f);dt=0.005f;}
@@ -45,7 +45,7 @@ static inline void gs_p_filter_report(GsRateFilter *f,uint64_t stamp,uint64_t re
     } else {
         // A deliberate reversal should not inherit opposite-direction history.
         // Do not use this shortcut for sub-threshold noise.
-        if(f->valid && len>=threshold*0.5f && (*x*f->x+*y*f->y)<0)
+        if(f->valid && len>reverse_threshold && (*x*f->x+*y*f->y)<0)
             f->head=f->count=0;
         GsFilterPoint *point=&f->history[f->head];
         point->x=*x;point->y=*y;point->dt=dt;
@@ -70,9 +70,16 @@ static inline void gs_p_filter_report(GsRateFilter *f,uint64_t stamp,uint64_t re
 // Compatibility entry for host cases with a unique millisecond stamp.
 static inline void gs_p_filter(GsRateFilter *f,uint64_t stamp,float dt,float window,
                                float threshold,float *x,float *y) {
-    gs_p_filter_report(f,stamp,stamp,dt,window,threshold,x,y);
+    gs_p_filter_report(f,stamp,stamp,dt,window,threshold,threshold*0.5f,x,y);
 }
-// JSM cutoff/recovery applied AFTER rate filtering; direction preserved.
+// Precision stick: continuous radial soft threshold, unit slope beyond it.
+// A zero threshold gives a fully linear rate response; use measured noise.
+static inline void gs_p_soft_cutoff(float *x,float *y,float cutoff) {
+    const float n=hypotf(*x,*y);
+    if(n<=cutoff || n<=1e-9f){*x=*y=0;return;}
+    const float gain=(n-cutoff)/n;*x*=gain;*y*=gain;
+}
+// Legacy reference cutoff retained for independent regression comparisons.
 static inline void gs_p_cutoff(float *x,float *y,float cutoff,float recovery) {
     const float n=hypotf(*x,*y);
     if(n<=cutoff || n<=1e-9f){*x=*y=0;return;}
