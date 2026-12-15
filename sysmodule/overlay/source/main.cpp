@@ -17,6 +17,37 @@ namespace {
 GyroStickSettings cfg=gs_default_settings();
 GyroStickStatus status{};
 bool have_status=false;
+u64 capture_request_ms=0;
+std::atomic<bool> capture_hud{false};
+std::string capture_label;
+u64 capture_now(){return armTicksToNs(armGetSystemTick())/1000000ULL;}
+bool read_capture_result(GsCaptureResult &r){
+    FILE *f=fopen(GS_CAPTURE_RESULT_PATH,"rb");if(!f)return false;
+    const bool ok=fread(&r,1,sizeof(r),f)==sizeof(r) && fgetc(f)==EOF && !ferror(f);
+    fclose(f);return ok && r.magic==GS_CAPTURE_MAGIC && r.request_ms==capture_request_ms;
+}
+bool start_capture(){
+    if(cfg.target_stick==GS_TARGET_MOUSE)return false;
+    const u64 now=capture_now();
+    if(capture_request_ms && now-capture_request_ms<GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS+1000)return false;
+    u64 epoch=0;timeGetCurrentTime(TimeType_UserSystemClock,&epoch);
+    GsCaptureCommand cmd{now,epoch,GS_CAPTURE_MAGIC,0};
+    mkdir("sdmc:/config",0777);mkdir("sdmc:/config/gyrostick",0777);
+    FILE *f=fopen(GS_CAPTURE_COMMAND_PATH ".tmp","wb");if(!f)return false;
+    bool ok=fwrite(&cmd,1,sizeof(cmd),f)==sizeof(cmd);ok=fclose(f)==0&&ok;
+    if(ok){remove(GS_CAPTURE_COMMAND_PATH);ok=rename(GS_CAPTURE_COMMAND_PATH ".tmp",GS_CAPTURE_COMMAND_PATH)==0;}
+    if(!ok){remove(GS_CAPTURE_COMMAND_PATH ".tmp");return false;}
+    capture_request_ms=now;capture_hud.store(true);capture_label="3 с: B в игру";return true;
+}
+std::string capture_state_label(){
+    if(!capture_request_ms)return "A";
+    const u64 elapsed=capture_now()-capture_request_ms;
+    if(elapsed<GS_CAPTURE_WAIT_MS)return "Старт через "+std::to_string((GS_CAPTURE_WAIT_MS-elapsed+999)/1000)+" с";
+    if(elapsed<GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS)return "REC "+std::to_string((GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS-elapsed+999)/1000)+" с";
+    GsCaptureResult r{};
+    if(read_capture_result(r) && r.state>=3)return r.state==3?(r.dropped?"Сохранено / пропуски":"Сохранено"):"Ошибка SD";
+    return elapsed<GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS+3000?"Сохранение":"Нет ответа модуля";
+}
 std::atomic<bool> overlay_visible{false},test_page_active{false};
 u64 diag_local_buttons=0;
 
@@ -623,7 +654,7 @@ class GyroGui : public tsl::Gui {
     bool rebuild_pending=false,back_pending=false;
     unsigned frames=0;
     Item *enabled=nullptr,*calibration=nullptr,*profile_title=nullptr,*slot_name=nullptr;
-    Item *mode_row=nullptr,*hud_row=nullptr,*clock_row=nullptr,*extra_row=nullptr;
+    Item *mode_row=nullptr,*hud_row=nullptr,*clock_row=nullptr,*extra_row=nullptr,*capture_row=nullptr;
     std::array<Item*,4> profile_rows{};
     Item *sub(List *l,const std::string &name,Page p,const std::string &value=">") {
         return action(l,name,value,[p]{tsl::changeTo<GyroGui>(p);});
@@ -640,7 +671,7 @@ class GyroGui : public tsl::Gui {
 public:
     explicit GyroGui(Page p=Page::Main,unsigned n=0):page(p),slot(n){}
     virtual tsl::elm::Element *createUI() override {
-        enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=nullptr;
+        enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
         auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.14 precision draft");
@@ -795,6 +826,15 @@ public:
             break;
         }
         case Page::Diagnostics:
+            capture_row=action(list,"Тест GyroStick",capture_state_label(),[this]{
+                if(!fresh_status() || !status.active || status.live_target==GS_TARGET_MOUSE) {
+                    if(capture_row)capture_row->setValue("Включи GS в игре");return;
+                }
+                if(start_capture()){if(capture_row)capture_row->setValue("3 с: B в игру");}
+                else if(capture_row)capture_row->setValue("Занято / ошибка SD");
+            });
+            heading(list,"3 с до старта, 5 с запись");
+            heading(list,"B — в игру; квадрат / круг");
             action(list,"Текущие сигналы",">",[]{tsl::changeTo<GyroDiagGui>();});
             action(list,"Измерение мёртвой зоны",">",[]{tsl::changeTo<DeadzoneTestGui>();});
             heading(list,"Тест: включи GyroStick, LS/RS");
@@ -840,6 +880,7 @@ public:
             if(calibration)calibration->setValue(have_status?calibration_string(status.calibration_state):"A");
             if(profile_title)profile_title->setValue(active_profile?read_profile_name(active_profile):">");
         }
+        if(page==Page::Diagnostics && capture_row)capture_row->setValue(capture_state_label());
         if(page==Page::Slot && slot_name)slot_name->setText(read_profile_name(slot));
         if(page==Page::Profiles)for(unsigned n=1;n<=4;n++)if(profile_rows[n-1]) {
             profile_rows[n-1]->setText(read_profile_name(n));
@@ -847,6 +888,9 @@ public:
         }
     }
     virtual bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if(page==Page::Diagnostics && (down&HidNpadButton_B) && capture_hud.load()) {
+            tsl::Overlay::get()->hide();return true;
+        }
         if(page==Page::Main && (down&HidNpadButton_B) && (cfg.hud_stick||cfg.hud_clock)) {
             // Return to gameplay without exiting the background HUD.
             tsl::Overlay::get()->hide();return true;
@@ -882,7 +926,7 @@ public:
     virtual void onHide() override {overlay_visible.store(false);if(test_page_active.load())stop_test();}
     virtual void exitServices() override {overlay_visible.store(false);stop_test();if(psm_ok)psmExit();if(time_ok)timeExit();}
     virtual std::unique_ptr<tsl::Gui> loadInitialGui() override {return initially<GyroGui>();}
-    virtual bool backgroundEnabled() const override {return cfg.hud_stick||cfg.hud_clock;}
+    virtual bool backgroundEnabled() const override {return cfg.hud_stick||cfg.hud_clock||capture_hud.load();}
     virtual void drawBackground(tsl::gfx::Renderer *r) override {
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
         // Reuse the 448px Tesla layer. Clock alone is at the right screen
@@ -915,6 +959,13 @@ public:
                 if(status.calibration_state==1)value="CAL...";
             }
             r->drawString(value.c_str(),false,77,70,15,color(0xFFFF));
+        }
+        if(capture_hud.load()) {
+            const std::string label=capture_state_label();
+            const int y=cfg.hud_stick?94:48;
+            r->drawRect(8,y,250,32,color(0xC111));
+            r->drawString(label.c_str(),false,15,y+23,16,color(0xFFFF));
+            if(capture_now()-capture_request_ms>=GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS+3500)capture_hud.store(false);
         }
         if(cfg.hud_clock) {
             refresh_clock();
