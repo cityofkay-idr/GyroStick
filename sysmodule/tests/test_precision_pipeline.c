@@ -118,6 +118,26 @@ int main(void) {
         for(uint64_t j=t;j<t+5;j++)apply(&other,&c,j,0,0,&u,&v);
         assert(u==x&&v==y);
     }
+    /* Very slow equal-angle motion with no software noise gate is conserved
+       in the stick command (not necessarily in a game's private transfer curve). */
+    c=config();c.smoothing_ms=0;c.deadzone_mrad=0;gs_seal_settings(&c);init(&m);
+    double left=0,right=0;
+    for(uint64_t t=5;t<=5000;t+=5) {
+        feed(&m,t,t<=4000?-.5f:2.0f,0,.005f);apply(&m,&c,t,0,0,&x,&y);
+        if(t<=4000)left+=x*.005;else right+=x*.005;
+    }
+    assert(fabs(left+right)<5 && left<-3400 && right>3400);
+    /* With 200 ms smoothing, reversal above the actual noise threshold
+       must not continue moving in the opposite direction. */
+    c=config();c.deadzone_mrad=2;c.smoothing_ms=200;gs_seal_settings(&c);init(&m);
+    for(uint64_t t=5;t<=200;t+=5){feed(&m,t,-.5f,0,.005f);apply(&m,&c,t,0,0,&x,&y);}
+    assert(x<0);
+    feed(&m,205,.5f,0,.005f);apply(&m,&c,205,0,0,&x,&y);assert(x>0&&y==0);
+    feed(&m,210,-.5f,0,.005f);apply(&m,&c,210,0,0,&u,&v);assert(u==-x&&v==0);
+    /* Continuous unit slope once above the soft threshold. */
+    float sx=.003f,sy=0;gs_p_soft_cutoff(&sx,&sy,.002f);assert(fabsf(sx-.001f)<1e-7f);
+    sx=.004f;gs_p_soft_cutoff(&sx,&sy,.002f);assert(fabsf(sx-.002f)<1e-7f);
+    puts("PASS slow equal-angle motion, actual-noise reversal and soft threshold");
     puts("PASS actual C pipeline: filtering, stop, reversal, noise, ZL, ST, stale, bias and tick cadence");
     return 0;
 }
