@@ -56,7 +56,7 @@ void gs_capture_poll(u64 now) {
     if(gs_capture_state==1 || gs_capture_state==2) {
         const u64 start=gs_capture_cmd.request_ms+GS_CAPTURE_WAIT_MS;
         if(now>=start+GS_CAPTURE_LENGTH_MS){gs_capture_save(gs_capture_state==2);return;}
-        if(gs_capture_state==1 && now>=start)gs_capture_result(2);
+        if(gs_capture_state==1 && now>=start)gs_capture_state=2;
         return;
     }
     if(gs_capture_poll_ms && now-gs_capture_poll_ms<100)return;
