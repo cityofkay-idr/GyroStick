@@ -616,6 +616,7 @@ class DeadzoneTestGui : public tsl::Gui {
     uint32_t value=0,step=50;StepField *field=nullptr;
     Clock::time_point last{};
     bool focus_released=false;
+    Item *actual=nullptr;
 public:
     tsl::elm::Element *createUI() override {
         stop_test();test_page_active.store(true);auto *frame=new tsl::elm::OverlayFrame("Измерение мёртвой зоны","Удерживай ZL для курсора");
@@ -623,6 +624,8 @@ public:
         l->addItem(new ExactSlider("Выход стика",value,step,0,32767,
             [](unsigned v){return std::to_string(v);},[this](uint32_t v){value=v;last={};return true;}));
         field=new StepField(step,32767);l->addItem(field);
+        actual=new Item("Факт. HID X / Y","Ожидание");l->addItem(actual);
+        l->addItem(new tsl::elm::CategoryHeader("Прямой выход, без компенсации GS/ST"));
         frame->setContent(l);return frame;
     }
     ~DeadzoneTestGui() override {test_page_active.store(false);stop_test();}
@@ -634,6 +637,8 @@ public:
         const auto now=Clock::now();
         if(now-last>=std::chrono::milliseconds(200) && overlay_visible.load()){
             last=now;write_test(value);if(!overlay_visible.load())stop_test();
+            const bool valid=fresh_status() && status.live_test && status.live_target==cfg.target_stick;
+            if(actual)actual->setValue(valid?std::to_string(status.live_output_x)+" / "+std::to_string(status.live_output_y):"Нет подтверждения");
         }
     }
     bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
@@ -749,11 +754,12 @@ public:
             action(list,"Синхронизация GS/ST",cfg.st_sync?"ON":"OFF",[this]{
                 if(commit_field(cfg.st_sync,!cfg.st_sync))rebuild_pending=true;
             });
-            number(list,"Мёртвая зона игры GS",cfg.anti_deadzone,0,32000,50);
-            if(!cfg.st_sync)number(list,"Мёртвая зона игры ST",cfg.st_anti_deadzone,0,32000,50);
+            number(list,"Компенсация GS (обычный)",cfg.anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Компенсация ST (обычный)",cfg.st_anti_deadzone,0,32000,50);
             cycle(list,"Форма GS",cfg.deadzone_shape,2,shape_name);
             if(!cfg.st_sync)cycle(list,"Форма ST",cfg.st_shape,2,shape_name);
             number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
+            heading(list,"При удержании кнопки — отдельная компенсация");
             heading(list,"Синхронизация: ST использует GS");
             break;
         case Page::Extra:
@@ -762,8 +768,8 @@ public:
             heading(list,"Независимые X/Y, единиц на рад/с");
             number(list,"Чувствительность X",cfg.cursor_sense_x,GS_GAIN_MIN,GS_GAIN_MAX,1000);
             number(list,"Чувствительность Y",cfg.cursor_sense_y,GS_GAIN_MIN,GS_GAIN_MAX,1000);
-            number(list,"Мёртвая зона игры GS",cfg.cursor_anti_deadzone,0,32000,50);
-            if(!cfg.st_sync)number(list,"Мёртвая зона игры ST",cfg.cursor_st_anti_deadzone,0,32000,50);
+            number(list,"Компенсация GS (кнопка)",cfg.cursor_anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Компенсация ST (кнопка)",cfg.cursor_st_anti_deadzone,0,32000,50);
             number(list,"Чувствительность у центра ST",cfg.cursor_st_micro_pct,5,100,5,pct);
             cycle(list,"Форма мёртвой зоны GS",cfg.cursor_shape,2,shape_name);
             number(list,"Чувствительность ST",cfg.cursor_stick_gain_pct,50,250,10,pct);
@@ -933,7 +939,7 @@ public:
         r->gsSetLayerPosition((cfg.hud_stick||capture_hud.load())?0:tsl::cfg::ScreenWidth-tsl::cfg::LayerWidth,0);
         if(cfg.hud_stick) {
             have_status=fresh_status();
-            r->drawRect(8,8,208,80,color(0xC111));
+            r->drawRect(8,8,208,100,color(0xC111));
             const int cx=42,cy=48,rad=27;
             r->drawCircle(cx,cy,rad,false,color(0xFCCC));
             r->drawRect(cx-rad,cy,rad*2,1,color(0x9888));r->drawRect(cx,cy-rad,1,rad*2,color(0x9888));
@@ -954,14 +960,21 @@ public:
                     if(status.live_mouse_clutch)value="БЛОКИРОВКА";
                     else value=std::string(status.live_mouse_left?"ЛКМ ON":"ЛКМ OFF")+(status.live_mouse_right?" / ПКМ ON":" / ПКМ OFF");
                 }
-                else value=std::to_string(status.virtual_radius*100/32767)+"%";
+                else value="HID "+std::to_string(status.virtual_radius*100/32767)+"%";
                 if(status.calibration_state==1)value="CAL...";
             }
             r->drawString(value.c_str(),false,77,70,15,color(0xFFFF));
+            if(have_status && target!=GS_TARGET_MOUSE) {
+                const bool st=status.control_mode==1;
+                const std::string ad=status.live_test?"Прямой тест":
+                    std::string(st?"ST ":"GS ")+(status.cursor_held?"кн. ":"")+
+                    "AD "+std::to_string(st?status.live_st_ad:status.live_ad);
+                r->drawString(ad.c_str(),false,15,97,13,color(0xFFFF));
+            }
         }
         if(capture_hud.load()) {
             const std::string label=capture_state_label();
-            const int y=cfg.hud_stick?94:48;
+            const int y=cfg.hud_stick?114:48;
             r->drawRect(8,y,250,32,color(0xC111));
             r->drawString(label.c_str(),false,15,y+23,16,color(0xFFFF));
             if(capture_now()-capture_request_ms>=GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS+3500)capture_hud.store(false);
