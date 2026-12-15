@@ -7,6 +7,7 @@ int main(void) {
     GyroStickSettings c=gs_default_settings(),e;
     assert(sizeof(c)==GS_SETTINGS_FIELDS*sizeof(uint32_t));
     assert(GS_CONFIG_VERSION==15&&GS_STATUS_VERSION==16);
+    assert(sizeof(GsCaptureCommand)==24&&sizeof(GsCaptureResult)==24);
     assert(gs_validate_settings(&c)&&!c.active);
     assert(c.sense_x==95000&&c.sense_y==95000);
     assert(c.cursor_sense_x==105000&&c.cursor_sense_y==67000);
