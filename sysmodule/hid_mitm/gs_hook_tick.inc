@@ -3,6 +3,7 @@ void HidSharedMemoryEntry::Tick() {
     if(!real)return;
     const u64 now=now_ns()/1000000ULL;
     if(gs_owner_pid!=pid_) {
+        if(gs_owner_pid && (gs_capture_state==1 || gs_capture_state==2))gs_capture_save(false);
         gs_owner_pid=pid_;
         gs_math_reset(&gs_math);
         gs_reset_precision_clock();
@@ -22,6 +23,7 @@ void HidSharedMemoryEntry::Tick() {
     gs_load_settings(now);
     gs_math.precision_kernel=gs_cfg.target_stick!=GS_TARGET_MOUSE;
     gs_read_test(now);
+    gs_capture_poll(now);
 
     // Select one connected native pad. Use exactly this same ring for the
     // physical stick, hotkey, held-button mode and output injection.
@@ -316,6 +318,7 @@ void HidSharedMemoryEntry::Tick() {
     gs_delta_x=fresh?adjusted_x-native_x:0;
     gs_delta_y=fresh?adjusted_y-native_y:0;
     gs_absolute_x=adjusted_x;gs_absolute_y=adjusted_y;
+    gs_patch_sample=native_pad.sampling_number;
     // Zero is a valid exclusive gyro command. Do not skip an absolute
     // override just because the snapshot happened to equal the target.
     gs_patch_enabled=gs_test_active||(fresh&&(gs_math.precision_kernel || gs_delta_x || gs_delta_y));
@@ -419,6 +422,35 @@ void HidSharedMemoryEntry::Tick() {
     gs_live.live_native_x=native_x;gs_live.live_native_y=native_y;
     gs_live.live_output_x=fresh?adjusted_x:native_x;
     gs_live.live_output_y=fresh?adjusted_y:native_y;
+    HidNpadCommonState actual_pad{};
+    bool actual_ok=false;
+    if(have_pad && gs_target_offset!=GS_NO_PAD_RING) {
+        const auto *view=static_cast<const u8 *>(shmemGetAddr(&fake));
+        const auto *ring=reinterpret_cast<const HidNpadCommonLifo *>(view+gs_target_offset);
+        actual_ok=read_latest(*ring,actual_pad);
+        if(actual_ok && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
+            const auto &s=gs_selected_stick(actual_pad,gs_cfg.target_stick==GS_STICK_LEFT);
+            gs_live.live_output_x=s.x;gs_live.live_output_y=s.y;
+        }
+    }
+    if(gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
+        GsCaptureRow r{};r.kind=2;r.source=gs_source_used;r.report=gs_precision_report_id;
+        r.sequence=native_pad.sampling_number;r.device_ns=actual_ok?actual_pad.sampling_number:0;
+        r.buttons=native_pad.buttons;
+        r.flags=(gs_active?1U:0U)|(have_pad?2U:0U)|(fresh?4U:0U)|(cursor_held?8U:0U)|
+            (actual_ok?16U:0U)|(new_precision_sample?32U:0U)|(gs_test_active?64U:0U)|
+            (gs_math.mode<<8)|(gs_math.calibration_state<<16)|(gs_auto.pending?0x1000000U:0U);
+        r.v[0]=gs_math.diag_mapped_x;r.v[1]=gs_math.diag_mapped_y;
+        r.v[2]=gs_math.diag_filtered_x;r.v[3]=gs_math.diag_filtered_y;
+        r.v[4]=gs_math.diag_cut_x;r.v[5]=gs_math.diag_cut_y;
+        r.v[6]=gs_math.last_pre_x;r.v[7]=gs_math.last_pre_y;
+        r.v[8]=native_x;r.v[9]=native_y;r.v[10]=adjusted_x;r.v[11]=adjusted_y;
+        r.v[12]=effective.sense_x;r.v[13]=effective.sense_y;
+        r.v[14]=effective.anti_deadzone;r.v[15]=effective.deadzone_mrad;r.v[16]=effective.smoothing_ms;
+        r.v[17]=actual_ok?gs_live.live_output_x:0;r.v[18]=actual_ok?gs_live.live_output_y:0;
+        r.v[19]=effective.anti_deadzone_buffer;
+        gs_capture_add(r);
+    }
     gs_live.live_mouse_virtual=gs_mouse_virtual;
     gs_live.live_mouse_native=gs_mouse_native_connected;
     HidMouseState published{};
