@@ -137,6 +137,27 @@ int main(void) {
     /* Continuous unit slope once above the soft threshold. */
     float sx=.003f,sy=0;gs_p_soft_cutoff(&sx,&sy,.002f);assert(fabsf(sx-.001f)<1e-7f);
     sx=.004f;gs_p_soft_cutoff(&sx,&sy,.002f);assert(fabsf(sx-.002f)<1e-7f);
+    /* Actual mode selection + math application with nonzero game AD.
+       A change to ordinary AD must not silently affect held-button AD. */
+    c=config();c.deadzone_mrad=0;c.smoothing_ms=0;
+    c.sense_x=c.cursor_sense_x=100000;
+    c.st_sync=1;c.anti_deadzone=0;c.cursor_anti_deadzone=13000;
+    gs_seal_settings(&c);init(&m);
+    GsMotion ad_input={.timestamp_ms=100,.wy=.01f,.az=1,.valid=true,.sensor_dt_s=.005f};
+    assert(gs_math_push(&m,&ad_input));
+    gs_effective_settings(&c,false,&extra);apply(&m,&extra,100,0,0,&x,&y);assert(x==1000&&y==0);
+    gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,0,0,&u,&v);assert(u>=13602&&u<=13604&&v==0);
+    const int held_output=u;
+    c.anti_deadzone=16000;gs_seal_settings(&c);
+    gs_effective_settings(&c,false,&extra);apply(&m,&extra,100,0,0,&x,&y);assert(x>=16511&&x<=16513&&y==0);
+    gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,0,0,&u,&v);assert(u==held_output&&v==0);
+    c.cursor_anti_deadzone=16000;gs_seal_settings(&c);
+    gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,0,0,&u,&v);assert(u==x&&v==0);
+    // Physical stick uses the active compensation when synchronized.
+    gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,1000,0,&u,&v);assert(u>=16000&&v==0);
+    c.st_sync=0;c.cursor_st_anti_deadzone=0;gs_seal_settings(&c);
+    gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,1000,0,&u,&v);assert(u==1500&&v==0);
+    puts("PASS GS/ZL/ST independent game compensation and mode selection");
     puts("PASS slow equal-angle motion, actual-noise reversal and soft threshold");
     puts("PASS actual C pipeline: filtering, stop, reversal, noise, ZL, ST, stale, bias and tick cadence");
     return 0;
