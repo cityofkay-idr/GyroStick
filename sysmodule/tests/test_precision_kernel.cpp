@@ -51,10 +51,10 @@ int main() {
     gs_p_reset(&f);
     for(uint64_t id=1;id<=400;id++) {
         x=id<=200?.01f:.03f;y=0;
-        gs_p_filter_report(&f,(id+1)/2,id,.0005f,.2f,.08726646f,&x,&y);
+        gs_p_filter_report(&f,(id+1)/2,id,.0005f,.2f,.08726646f,.04363323f,&x,&y);
     }
     assert(f.count==400&&std::abs(x-.02f)<1e-5f);
-    x=.04f;y=.04f;gs_p_filter_report(&f,200,400,.0005f,.2f,.08726646f,&x,&y);
+    x=.04f;y=.04f;gs_p_filter_report(&f,200,400,.0005f,.2f,.08726646f,.04363323f,&x,&y);
     assert(f.count==400&&std::abs(x-.02f)<1e-5f&&y==0);
     // Adaptive correction cannot change the component along gravity.
     const float proposed[3]={.04f,.02f,-.01f};
