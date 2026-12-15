@@ -491,6 +491,8 @@ void HidSharedMemoryEntry::Tick() {
             gs_live.live_output_x=s.x;gs_live.live_output_y=s.y;
         }
     }
+    gs_live.fresh=actual_ok?1U:0U;
+    if(!actual_ok && gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_live.live_output_x=gs_live.live_output_y=0;
     if(gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
         GsCaptureRow r{};r.kind=2;r.source=gs_source_used;r.report=gs_precision_report_id;
         r.sequence=native_pad.sampling_number;r.device_ns=actual_ok?actual_pad.sampling_number:0;
