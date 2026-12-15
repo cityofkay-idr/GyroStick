@@ -54,22 +54,32 @@ replace("source/runtime.cpp",
 replace("source/ring.hpp",
 """                 void (*after_header)(void *)=nullptr,void *context=nullptr,RingResult *result=nullptr);""",
 """                 void (*after_header)(void *)=nullptr,void *context=nullptr,RingResult *result=nullptr,
-                 void (*transform_state)(void *,void *)=nullptr,void *transform_ctx=nullptr);""")
+                 void (*transform_state)(void *,void *)=nullptr,void *transform_ctx=nullptr,
+                 void (*after_publish)(void *,void *)=nullptr,void *publish_ctx=nullptr,
+                 const uint64_t *expected_newest=nullptr);""")
 replace("source/ring.cpp",
 """void *context,RingResult *result) {""",
-"""void *context,RingResult *result,void (*transform_state)(void *,void *),void *transform_ctx) {""")
+"""void *context,RingResult *result,void (*transform_state)(void *,void *),void *transform_ctx,
+                 void (*after_publish)(void *,void *),void *publish_ctx,const uint64_t *expected_newest) {""")
 replace("source/ring.cpp",
 """        if(before!=__atomic_load_n(guard,__ATOMIC_RELAXED)) return reject(RingResult::Changed);
         if (j==0) {""",
 """        if(before!=__atomic_load_n(guard,__ATOMIC_RELAXED)) return reject(RingResult::Changed);
         // Transform the validated private scratch copy, NOT Nintendo HID memory.
         // The original atomic publish_state then writes it coherently.
+        if(j==0 && expected_newest && inner!=*expected_newest)return reject(RingResult::Changed);
         if(transform_state) transform_state(copy+offset+l.state_offset,transform_ctx);
         if (j==0) {""")
+
+replace("source/ring.cpp",
+"""        previous=sample;""",
+"""        previous=sample;
+        if(after_publish)after_publish(target+l.state_offset,publish_ctx);""")
 
 replace("source/bridge.cpp", '#include "ring.hpp"',
 '''#include "ring.hpp"
 #include <cstdio>
+#include <ctime>
 #include <math.h>
 #include <sys/stat.h>
 #include "gs_stick_target.hpp"
@@ -109,9 +119,26 @@ replace("source/bridge.cpp",
             // Preserve button history; the next native sample carries the new output.
             if (!(own_mouse && r.offset==offsetof(HidSharedMemory,mouse.lifo)) &&
                 (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity))
-                gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
-                    nullptr,nullptr,nullptr,
-                    (inject && target) ? gs_patch_state : nullptr,nullptr);''')
+                {
+                    const bool exact=inject && target && gs_math.precision_kernel && !gs_test_active;
+                    const bool log=target && gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE;
+                    gyro::RingResult result{};
+                    const bool ok=gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
+                        nullptr,nullptr,&result,
+                        (inject && target) ? gs_patch_state : nullptr,nullptr,
+                        log ? gs_capture_published : nullptr,nullptr,
+                        exact ? &gs_patch_sample : nullptr);
+                    // A raced native frame is never patched with an unrelated
+                    // command. One deferred tick is allowed; then fail open.
+                    if(exact && !ok) {
+                        if(++gs_patch_races>=2) {
+                            gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
+                                nullptr,nullptr,nullptr,nullptr,nullptr,
+                                log ? gs_capture_published : nullptr,nullptr);
+                            gs_patch_races=0;
+                        }
+                    } else if(target)gs_patch_races=0;
+                }''')
 
 # Original read_latest is retained; the tick selects one connected controller.
 replace("source/bridge.cpp",
@@ -165,6 +192,7 @@ for filename,relative in {
     "gyrostick_motion_math.h": "core/motion_math.h",
     "gyrostick_motion_math.c": "core/motion_math.c",
     "gs_hook_globals.inc": "hid_mitm/gs_hook_globals.inc",
+    "gs_capture.inc": "hid_mitm/gs_capture.inc",
     "gs_stick_target.hpp": "hid_mitm/gs_stick_target.hpp",
     "gs_mouse.hpp": "hid_mitm/gs_mouse.hpp",
     "gs_auto_calibration.hpp": "hid_mitm/gs_auto_calibration.hpp",
