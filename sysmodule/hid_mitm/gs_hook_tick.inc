@@ -131,26 +131,79 @@ void HidSharedMemoryEntry::Tick() {
         HidSixAxisSensorState motion{};
         if(read_latest(*motion_ring,motion) &&
            (gs_cfg.target_stick==GS_TARGET_MOUSE || (motion.attributes&HidSixAxisSensorAttribute_IsConnected))) {
-            if(motion.sampling_number != native_last_sample_) {
+            if(gs_cfg.target_stick!=GS_TARGET_MOUSE && motion.sampling_number!=native_last_sample_) {
+                // Drain contiguous, stable unread native reports when the
+                // LIFO still contains them. Do not backfill pre-activation data.
+                constexpr size_t cap=sizeof(motion_ring->storage)/sizeof(motion_ring->storage[0]);
+                HidSixAxisSensorState reports[cap]{};
+                reports[0]=motion;size_t count=1;
+                if(gs_precision_seen && gs_precision_source==1 && now>=gs_precision_wall &&
+                   now-gs_precision_wall<=50 && motion.sampling_number>gs_precision_seq &&
+                   motion.sampling_number-gs_precision_seq>1) {
+                    const u64 tail=__atomic_load_n(&motion_ring->header.tail,__ATOMIC_ACQUIRE);
+                    const u64 available=__atomic_load_n(&motion_ring->header.count,__ATOMIC_ACQUIRE);
+                    if(tail<cap && available<=cap && available>1) {
+                        // Verify this tail really is the latest already read.
+                        HidSixAxisSensorState verify{};
+                        const auto read_at=[&](size_t index,HidSixAxisSensorState &v) {
+                            const auto &slot=motion_ring->storage[index];
+                            const u64 guard=__atomic_load_n(&slot.sampling_number,__ATOMIC_ACQUIRE);
+                            if(guard&1)return false;
+                            memcpy(&v,&slot.state,sizeof(v));
+                            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                            return guard==__atomic_load_n(&slot.sampling_number,__ATOMIC_RELAXED) &&
+                                (v.attributes&HidSixAxisSensorAttribute_IsConnected);
+                        };
+                        if(read_at(tail,verify)&&verify.sampling_number==motion.sampling_number) {
+                            for(size_t j=1;j<available && j<cap && motion.sampling_number-j>gs_precision_seq;j++) {
+                                HidSixAxisSensorState v{};
+                                if(!read_at((tail+cap-j)%cap,v) || v.sampling_number!=motion.sampling_number-j)break;
+                                reports[count++]=v;
+                            }
+                        }
+                    }
+                }
                 native_last_sample_=motion.sampling_number;
-                if(gs_cfg.target_stick==GS_TARGET_MOUSE)native_last_ms_=now;
-                GsMotion sample{};
-                sample.timestamp_ms=now;
-                sample.wx=motion.angular_velocity.x;
-                sample.wy=motion.angular_velocity.y;
-                sample.wz=motion.angular_velocity.z;
-                sample.ax=motion.acceleration.x;
-                sample.ay=motion.acceleration.y;
-                sample.az=motion.acceleration.z;
-                sample.valid=true;
-                if(gs_cfg.source==1 || gs_cfg.source==0) {
-                    if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
-                        if(gs_source_used!=1) gs_math_reset(&gs_math);
-                        gs_source_used=1;
-                        gs_math_push(&gs_math,&sample);
-                    } else if(gs_push_precision_sample(sample,1,motion.sampling_number,0,motion.delta_time,now)) {
-                        native_last_ms_=now;
-                        new_precision_sample=true;
+                for(size_t j=count;j>0;--j) {
+                    const auto &v=reports[j-1];
+                    GsMotion sample{};sample.timestamp_ms=now;
+                    sample.wx=v.angular_velocity.x;sample.wy=v.angular_velocity.y;sample.wz=v.angular_velocity.z;
+                    sample.ax=v.acceleration.x;sample.ay=v.acceleration.y;sample.az=v.acceleration.z;sample.valid=true;
+                    if(gs_push_precision_sample(sample,1,v.sampling_number,0,v.delta_time,now)) {
+                        native_last_ms_=now;new_precision_sample=true;
+                        // Advance the real filter for recovered earlier reports;
+                        // only the final command is published to the controller.
+                        if(j>1 && have_pad) {
+                            const u64 buttons[6]={HidNpadButton_ZL,HidNpadButton_ZR,HidNpadButton_L,HidNpadButton_R,HidNpadButton_X,HidNpadButton_Y};
+                            GyroStickSettings effective{};
+                            gs_effective_settings(&gs_cfg,gs_cfg.cursor_enabled&&(native_pad.buttons&buttons[gs_cfg.cursor_button]),&effective);
+                            const auto &s=gs_selected_stick(native_pad,gs_cfg.target_stick==GS_STICK_LEFT);
+                            int x=0,y=0;gs_math_apply(&gs_math,&effective,now,s.x,s.y,&x,&y);
+                        }
+                    }
+                }
+            } else if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+                if(motion.sampling_number != native_last_sample_) {
+                    native_last_sample_=motion.sampling_number;
+                    if(gs_cfg.target_stick==GS_TARGET_MOUSE)native_last_ms_=now;
+                    GsMotion sample{};
+                    sample.timestamp_ms=now;
+                    sample.wx=motion.angular_velocity.x;
+                    sample.wy=motion.angular_velocity.y;
+                    sample.wz=motion.angular_velocity.z;
+                    sample.ax=motion.acceleration.x;
+                    sample.ay=motion.acceleration.y;
+                    sample.az=motion.acceleration.z;
+                    sample.valid=true;
+                    if(gs_cfg.source==1 || gs_cfg.source==0) {
+                        if(gs_cfg.target_stick==GS_TARGET_MOUSE) {
+                            if(gs_source_used!=1) gs_math_reset(&gs_math);
+                            gs_source_used=1;
+                            gs_math_push(&gs_math,&sample);
+                        } else if(gs_push_precision_sample(sample,1,motion.sampling_number,0,motion.delta_time,now)) {
+                            native_last_ms_=now;
+                            new_precision_sample=true;
+                        }
                     }
                 }
             }
