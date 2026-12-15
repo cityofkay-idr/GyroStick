@@ -69,6 +69,7 @@ void gs_capture_poll(u64 now) {
         cmd.request_ms==gs_capture_last_request || now<cmd.request_ms ||
         now-cmd.request_ms>=GS_CAPTURE_WAIT_MS)return;
     gs_capture_last_request=cmd.request_ms;gs_capture_cmd=cmd;
+    remove(GS_CAPTURE_COMMAND_PATH);
     gs_capture_count=gs_capture_dropped=0;gs_capture_cfg=gs_cfg;
     gs_capture_result(1);
 }
