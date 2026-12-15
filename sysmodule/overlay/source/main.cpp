@@ -19,7 +19,6 @@ GyroStickStatus status{};
 bool have_status=false;
 u64 capture_request_ms=0;
 std::atomic<bool> capture_hud{false};
-std::string capture_label;
 u64 capture_now(){return armTicksToNs(armGetSystemTick())/1000000ULL;}
 bool read_capture_result(GsCaptureResult &r){
     FILE *f=fopen(GS_CAPTURE_RESULT_PATH,"rb");if(!f)return false;
@@ -37,7 +36,7 @@ bool start_capture(){
     bool ok=fwrite(&cmd,1,sizeof(cmd),f)==sizeof(cmd);ok=fclose(f)==0&&ok;
     if(ok){remove(GS_CAPTURE_COMMAND_PATH);ok=rename(GS_CAPTURE_COMMAND_PATH ".tmp",GS_CAPTURE_COMMAND_PATH)==0;}
     if(!ok){remove(GS_CAPTURE_COMMAND_PATH ".tmp");return false;}
-    capture_request_ms=now;capture_hud.store(true);capture_label="3 с: B в игру";return true;
+    capture_request_ms=now;capture_hud.store(true);return true;
 }
 std::string capture_state_label(){
     if(!capture_request_ms)return "A";
@@ -674,7 +673,7 @@ public:
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.14 precision draft");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.15 precision trace");
         auto *list=new List();
         switch(page) {
         case Page::Main:
@@ -858,7 +857,7 @@ public:
                 last_save=Clock::now();active_profile=0;rebuild_pending=true;return true;
             });
             action(list,"Закрыть оверлей полностью","A",[]{tsl::Overlay::get()->close();});
-            heading(list,"GyroStick / v0.14 precision draft");
+            heading(list,"GyroStick / v0.15 precision trace");
             break;
         }
         frame->setContent(list);return frame;
@@ -931,7 +930,7 @@ public:
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
         // Reuse the 448px Tesla layer. Clock alone is at the right screen
         // edge; when both are on, clock sits next to the stick indicator.
-        r->gsSetLayerPosition(cfg.hud_stick?0:tsl::cfg::ScreenWidth-tsl::cfg::LayerWidth,0);
+        r->gsSetLayerPosition((cfg.hud_stick||capture_hud.load())?0:tsl::cfg::ScreenWidth-tsl::cfg::LayerWidth,0);
         if(cfg.hud_stick) {
             have_status=fresh_status();
             r->drawRect(8,8,208,80,color(0xC111));
