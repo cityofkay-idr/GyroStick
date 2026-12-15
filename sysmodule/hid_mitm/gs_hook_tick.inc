@@ -311,6 +311,11 @@ void HidSharedMemoryEntry::Tick() {
             if(calibrated) {
                 for(unsigned k=0;k<3;k++)gs_math.gyro_bias[k]=gs_auto.bias[k];
                 gs_math.calibration_state=2;gs_math.filtering=false;
+                if(gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE){
+                    GsCaptureRow r{};r.kind=4;r.report=gs_precision_report_id;r.source=gs_source_used;
+                    for(unsigned k=0;k<3;k++)r.v[k]=gs_math.gyro_bias[k];
+                    gs_capture_add(r);
+                }
                 gs_math.yaw_reference_valid=false;
                 gs_p_reset(&gs_math.rate_filter);
                 gs_math.previous_sample_ms=0;gs_math.previous_report_id=0;gs_math.precision_accel=0;
