@@ -141,8 +141,12 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
         gs_math_restart_motion(&gs_math);
         gs_precision_cal.reset();
     } else if(missed) {
-        // A short missed report breaks the stillness proof, not the rate filter.
-        gs_precision_cal.reset();
+        // Missing measurements cannot prove stillness or supply old filter history.
+        gs_precision_cal.reset();gs_p_reset(&gs_math.rate_filter);
+        gs_math.previous_sample_ms=gs_math.previous_report_id=0;gs_math.precision_accel=0;
+        gs_math.lateral_last_sample_ms=gs_math.lateral_last_report_id=0;
+        gs_math.lateral_velocity[0]=gs_math.lateral_velocity[1]=0;
+        gs_math.lateral_last_calc_ms=gs_math.lateral_last_calc_y_ms=0;
     }
     gs_math.precision_kernel=true;
     // Native report interval in ns; SevenSix has its own absolute timestamp.
@@ -150,7 +154,7 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
     // freshness checks and a bounded fallback when hardware interval is absent.
     float dt=0;
     if(!restart && !long_gap && stamp_ns && gs_precision_ns && stamp_ns>gs_precision_ns)
-        dt=float(stamp_ns-gs_precision_ns)*1e-9f;
+        dt=float(stamp_ns-gs_precision_ns)*1e-9f/(missed?float(seq-gs_precision_seq):1.0f);
     else if(interval_ns)dt=float(interval_ns)*1e-9f;
     if(!std::isfinite(dt)||dt<=0||dt>0.05f) {
         if(!restart && !long_gap && now>gs_precision_wall && now-gs_precision_wall<=50)
