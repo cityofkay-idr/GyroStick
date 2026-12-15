@@ -19,6 +19,15 @@ extern "C" {
 #define GS_STATUS_PATH "sdmc:/config/gyrostick/status-v16.bin"
 #define GS_TEST_PATH "sdmc:/config/gyrostick/test-v15.bin"
 #define GS_TEST_LEASE_MS 850U
+#define GS_CAPTURE_MAGIC UINT32_C(0x47534331)
+#define GS_CAPTURE_COMMAND_PATH "sdmc:/config/gyrostick/capture-request.bin"
+#define GS_CAPTURE_RESULT_PATH "sdmc:/config/gyrostick/capture-result.bin"
+#define GS_CAPTURE_DIR "sdmc:/config/gyrostick/diagnostics"
+#define GS_CAPTURE_WAIT_MS 3000U
+#define GS_CAPTURE_LENGTH_MS 5000U
+typedef struct {uint64_t request_ms,epoch;uint32_t magic,reserved;} GsCaptureCommand;
+typedef struct {uint64_t request_ms;uint32_t magic,state,rows,dropped;} GsCaptureResult; // state: 1 armed, 2 recording, 3 saved, 4 error
+
 #define GS_SETTINGS_FIELDS 59U
 #define GS_STICK_RIGHT 0U
 #define GS_STICK_LEFT 1U
