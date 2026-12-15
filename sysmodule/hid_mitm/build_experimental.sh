@@ -24,6 +24,6 @@ cp -a "$UPSTREAM/source" "$UPSTREAM/bridge.json" "$UPSTREAM/build.sh" \
   "$UPSTREAM/LICENSE" "$UPSTREAM/UPSTREAM.md" "$OUT/package/source/"
 cp "$ROOT/sysmodule/hid_mitm/LICENSE" "$OUT/package/LICENSE"
 cp "$ROOT/sysmodule/hid_mitm/README.md" "$OUT/package/README-EXPERIMENTAL.md"
-printf "Program ID: 4200000047595354\nPin: %s\nboot2.flag included; v0.12 precision curve, shared GS/ST compensation, exact slider and leased test signal\n" "$PIN" \
+printf "Program ID: 4200000047595354\nPin: %s\nboot2.flag included; v0.15 precision trace, linear soft noise gate, slow reversal, report capture and HID publication logging\n" "$PIN" \
   > "$OUT/package/BUILD-INFO.txt"
 sha256sum "$OUT/package/atmosphere/contents/4200000047595354/exefs.nsp"
