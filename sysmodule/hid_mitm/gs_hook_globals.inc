@@ -11,6 +11,7 @@ size_t gs_hotkey_offset=GS_NO_PAD_RING;
 bool gs_patch_enabled=false;
 s32 gs_delta_x=0, gs_delta_y=0;
 s32 gs_absolute_x=0,gs_absolute_y=0;
+u64 gs_patch_sample=0;
 u64 gs_cfg_loaded_ms=0,gs_status_written_ms=0,gs_owner_pid=0;
 u32 gs_loaded_generation=0;
 bool gs_first_config_read=true;
@@ -86,6 +87,8 @@ bool gs_publish_mouse(u64 now) {
     return ok;
 }
 
+#include "gs_capture.inc"
+
 void gs_reset_precision_clock() {
     gs_precision_seen=false;gs_precision_source=0;
     gs_precision_restart_candidate=false;
@@ -96,18 +99,19 @@ void gs_reset_precision_clock() {
 bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u64 interval_ns,u64 now) {
     // No unit conversion in the original mouse path.
     sample.wx*=GS_TAU;sample.wy*=GS_TAU;sample.wz*=GS_TAU;
+    const auto reject=[&](){gs_capture_sensor(sample,source,seq,stamp_ns,false);return false;};
     if(!std::isfinite(sample.wx)||!std::isfinite(sample.wy)||!std::isfinite(sample.wz)||
        !std::isfinite(sample.ax)||!std::isfinite(sample.ay)||!std::isfinite(sample.az)||
-       fabsf(sample.wx)>40||fabsf(sample.wy)>40||fabsf(sample.wz)>40)return false;
+       fabsf(sample.wx)>40||fabsf(sample.wy)>40||fabsf(sample.wz)>40)return reject();
     const bool same=gs_precision_seen && gs_precision_source==source;
-    if(same && seq==gs_precision_seq && stamp_ns==gs_precision_ns)return false;
+    if(same && seq==gs_precision_seq && stamp_ns==gs_precision_ns)return reject();
     const bool regressed=same && (seq<=gs_precision_seq ||
         (stamp_ns && gs_precision_ns && stamp_ns<=gs_precision_ns));
     bool restart=!same;
     if(regressed) {
         // Follow the pinned upstream restart principle: a stale gap and
         // two advancing reports are required before replacing the baseline.
-        if(now<gs_precision_wall || now-gs_precision_wall<=50)return false;
+        if(now<gs_precision_wall || now-gs_precision_wall<=50)return reject();
         const bool advancing=gs_precision_restart_candidate &&
             seq>gs_precision_candidate_seq &&
             (!stamp_ns || stamp_ns>gs_precision_candidate_ns);
@@ -117,7 +121,7 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
                 gs_precision_restart_candidate=true;
                 gs_precision_candidate_seq=seq;gs_precision_candidate_ns=stamp_ns;
             }
-            return false;
+            return reject();
         }
         restart=true;
     }
@@ -154,10 +158,11 @@ bool gs_push_precision_sample(GsMotion sample,u32 source,u64 seq,u64 stamp_ns,u6
     }
     sample.sensor_dt_s=dt;
     sample.report_id=++gs_precision_report_id;
-    if(!gs_math_push(&gs_math,&sample))return false;
+    if(!gs_math_push(&gs_math,&sample))return reject();
     gs_precision_seen=true;gs_precision_source=source;
     gs_precision_seq=seq;gs_precision_ns=stamp_ns;gs_precision_wall=now;
     gs_source_used=source;
+    gs_capture_sensor(sample,source,seq,stamp_ns,true);
     return true;
 }
 void gs_load_settings(u64 now_ms) {
@@ -300,8 +305,9 @@ void gs_patch_state(void *state,void *) {
         // Navigation of the test overlay must not operate the game; ZL remains native.
         pad->buttons &= ~(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A|HidNpadButton_B);
     } else if(gs_math.precision_kernel) {
-        // Apply the exact requested value to each newly published native
-        // record, independent of a changed physical stick after snapshot.
+        // Only the controller record used for the calculation receives that
+        // command. Never rewrite historical or newly raced native samples.
+        if(pad->sampling_number!=gs_patch_sample)return;
         gs_apply_stick_absolute(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_absolute_x,gs_absolute_y);
     } else gs_apply_stick_delta(*pad,gs_cfg.target_stick==GS_STICK_LEFT,gs_delta_x,gs_delta_y);
 }
