@@ -174,7 +174,10 @@ replace("source/SwitchMITMManager.h",
 replace("source/bridge.cpp",
 '''    StopSensor();
     close_memory(real_);''',
-'''    if(gs_owner_pid==pid_)gs_release_mouse();
+'''    if(gs_owner_pid==pid_) {
+        if(gs_capture_state==1 || gs_capture_state==2)gs_capture_save(false);
+        gs_release_mouse();
+    }
     if(native_started_) {
         struct {u32 handle;u32 pad;u64 aruid;} cmd{native_handle_,0,aruid_};
         SensorCommand(67,&cmd,sizeof(cmd));
