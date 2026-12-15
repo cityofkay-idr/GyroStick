@@ -15,7 +15,7 @@ GyroStickSettings gs_default_settings(void) {
     // Provisional starting gains in stick units/rad/s; not a tested game preset.
     s.sense_x=s.sense_y=95000;
     s.cursor_sense_x=105000;s.cursor_sense_y=67000;
-    s.deadzone_mrad=15;s.smoothing_ms=10;
+    s.deadzone_mrad=2;s.smoothing_ms=5;
     // No game-specific compensation or boost until configured.
     s.stick_gate=800;s.stick_gain_pct=100;s.cursor_stick_gain_pct=100;
     s.st_micro_pct=s.cursor_st_micro_pct=100;s.st_sync=1;
