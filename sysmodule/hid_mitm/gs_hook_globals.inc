@@ -279,8 +279,10 @@ void gs_write_status(u64 now_ms) {
     s.calibration_state=gs_auto.pending?1:gs_math.calibration_state;
     s.gyro_mrad=static_cast<u32>(gs_math.last_input_mrad>40000.0f
         ?40000:gs_math.last_input_mrad<0?0:gs_math.last_input_mrad+0.5f);
-    s.virtual_radius=static_cast<u32>(gs_math.last_output_radius>32767.0f
-        ?32767:gs_math.last_output_radius<0?0:gs_math.last_output_radius+0.5f);
+    // Same actual published coordinates as the HUD dot, not the requested
+    // math radius (which can differ on a stale/raced controller sample).
+    const float actual_radius=hypotf(static_cast<float>(s.live_output_x),static_cast<float>(s.live_output_y));
+    s.virtual_radius=static_cast<u32>(std::min(32767.0f,actual_radius)+0.5f);
     s.trace_count=gs_cfg.diagnostics_on?gs_trace_count:0;
     s.trace_next=gs_trace_next;
     s.diag_sequence=gs_diag_sequence;
