@@ -1,4 +1,4 @@
-name: Build GyroStick v0.14 precision experimental
+name: Build GyroStick v0.15 precision trace
 
 on:
   push:
@@ -112,6 +112,10 @@ jobs:
           grep -Fq 'mkdir("sdmc:/config/gyrostick",0777)' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'transform_state' sysmodule/hid_mitm/out/package/source/source/ring.cpp
           grep -q 'GNU GENERAL PUBLIC LICENSE' sysmodule/hid_mitm/out/package/LICENSE
+          grep -q 'gs_capture_poll' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
+          grep -q 'gs_capture_published' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
+          grep -q 'Тест GyroStick' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          test -s sysmodule/hid_mitm/out/package/source/source/gs_capture.inc
       - name: Record build provenance and binary checksums
         run: |
           cd sysmodule/hid_mitm/out/package
@@ -120,7 +124,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.14-EXPERIMENTAL
+          name: GYROSTICK-v0.15-PRECISION-TRACE
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
