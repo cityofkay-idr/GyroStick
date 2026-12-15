@@ -150,7 +150,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             m->lateral_filtered_y=0;
             m->lateral_last_calc_y_ms=0;
             m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-            m->lateral_last_sample_ms=0;
+            m->lateral_last_sample_ms=0;m->lateral_last_report_id=0;
             const float gain=(float)config->stick_gain_pct/100.0f;
             float sx=(float)px*gain,sy=(float)py*gain;
             const uint32_t ad=config->st_sync?config->anti_deadzone:config->st_anti_deadzone;
@@ -178,7 +178,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->lateral_filtered=m->lateral_filtered_y=0;
         m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
         m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-        m->lateral_last_sample_ms=0;
+        m->lateral_last_sample_ms=0;m->lateral_last_report_id=0;
     }
     // After the stick is released, only gyroscope commands the output.
     // Tiny stick noise below takeover threshold is intentionally ignored.
@@ -192,7 +192,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         m->lateral_filtered=m->lateral_filtered_y=0;
         m->lateral_last_calc_ms=m->lateral_last_calc_y_ms=0;
         m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-        m->lateral_last_sample_ms=0;
+        m->lateral_last_sample_ms=0;m->lateral_last_report_id=0;
         return false; // no gyro: keep native physical input as fail-safe
     }
     // No artificial input delay: newest accepted report.
@@ -346,9 +346,13 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             // Leaky integration models short hand-translation velocity.
             // Update ONCE per new sensor timestamp, not once per HID tick.
             // Decay stops ongoing drift at rest; never integrate position.
-            if(sample->timestamp_ms!=m->lateral_last_sample_ms) {
+            const uint64_t report=sample->report_id?sample->report_id:sample->timestamp_ms;
+            if(m->precision_kernel ? report!=m->lateral_last_report_id :
+               sample->timestamp_ms!=m->lateral_last_sample_ms) {
                 float dt=0;
-                if(m->lateral_last_sample_ms &&
+                if(m->precision_kernel && m->lateral_last_report_id && sample->sensor_dt_s>0 &&
+                   sample->sensor_dt_s<=0.05f)dt=sample->sensor_dt_s;
+                else if(m->lateral_last_sample_ms &&
                    sample->timestamp_ms>m->lateral_last_sample_ms) {
                     dt=(float)(sample->timestamp_ms-m->lateral_last_sample_ms)/1000.0f;
                 }
@@ -367,18 +371,19 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
                         m->lateral_velocity[k]=0;
                 }
                 m->lateral_last_sample_ms=sample->timestamp_ms;
+                m->lateral_last_report_id=report;
             }
             wanted[0]=enabled_x?m->lateral_velocity[0]*(float)config->lateral_gain:0;
             wanted[1]=enabled_y?m->lateral_velocity[1]*(float)config->lateral_gain_y:0;
         } else {
             m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-            m->lateral_last_sample_ms=0;
+            m->lateral_last_sample_ms=0;m->lateral_last_report_id=0;
             wanted[0]=input_g[0]*(float)config->lateral_gain;
             wanted[1]=input_g[1]*(float)config->lateral_gain_y;
         }
     } else {
         m->lateral_velocity[0]=m->lateral_velocity[1]=0;
-        m->lateral_last_sample_ms=0;
+        m->lateral_last_sample_ms=0;m->lateral_last_report_id=0;
     }
 
     // Maintain independent noise/smoothing state for X and Y.
@@ -397,15 +402,18 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             *last[k]=0;
             continue;
         }
+        const uint64_t key=m->precision_kernel?(sample->report_id?sample->report_id:sample->timestamp_ms):now;
         if(times[k]==0 || !*last[k]) {
             *filtered[k]=wanted[k];
-        } else {
-            const uint64_t dt=now>=*last[k]?now-*last[k]:0;
+        } else if(!m->precision_kernel || key!=*last[k]) {
+            const float dt=m->precision_kernel?
+                (sample->sensor_dt_s>0&&sample->sensor_dt_s<=0.05f?sample->sensor_dt_s*1000.0f:5.0f):
+                (float)(now>=*last[k]?now-*last[k]:0);
             const float alpha=clamp(
-                1.0f-expf(-(float)dt/(float)times[k]),0.0f,1.0f);
+                1.0f-expf(-dt/(float)times[k]),0.0f,1.0f);
             *filtered[k]+=(wanted[k]-*filtered[k])*alpha;
         }
-        *last[k]=now;
+        *last[k]=key;
     }
     m->mode=3;
     // First combine gyroscope and gesture movement in the right-stick
