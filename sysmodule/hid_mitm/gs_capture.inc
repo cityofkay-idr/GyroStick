@@ -97,7 +97,7 @@ void gs_capture_published(void *state,void *) {
     const auto &stick=gs_selected_stick(pad,gs_cfg.target_stick==GS_STICK_LEFT);
     GsCaptureRow r{};r.kind=3;r.source=gs_source_used;r.report=gs_precision_report_id;
     r.sequence=pad.sampling_number;r.buttons=pad.buttons;
-    r.flags=gs_patch_enabled?1U:0U;
+    r.flags=(gs_patch_enabled && pad.sampling_number==gs_patch_sample && stick.x==gs_absolute_x && stick.y==gs_absolute_y)?1U:0U;
     r.v[0]=stick.x;r.v[1]=stick.y;
     gs_capture_add(r);
 }
