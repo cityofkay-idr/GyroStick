@@ -245,8 +245,29 @@ int main() {
             nullptr,nullptr,&result,patch_absolute,&offset));
     assert(std::memcmp(&old_absolute,&fake,sizeof(fake))==0);
 
+    // A raced newest sequence must leave the existing game ring unchanged.
+    real.header.tail=1;real.storage[1].guard=12;
+    real.storage[1].state={6,0x55AA,{123,456},{-900,800},1,0};
+    uint64_t requested=5;
+    const Ring before_race=fake;
+    unsigned published_count=0;
+    auto record=[](void *state,void *context){
+        const auto &p=*static_cast<Pad *>(state);
+        assert(p.sampling_number==6&&p.analog_stick_r.x==12000);
+        ++*static_cast<unsigned *>(context);
+    };
+    assert(!gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),nullptr,nullptr,&result,
+        patch_absolute,&offset,record,&published_count,&requested));
+    assert(result==gyro::RingResult::Changed&&published_count==0&&std::memcmp(&before_race,&fake,sizeof(fake))==0);
+    requested=6;
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),nullptr,nullptr,&result,
+        patch_absolute,&offset,record,&published_count,&requested));
+    assert(published_count==1&&fake.storage[fake.header.tail].state.sampling_number==6);
+    assert(gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch),nullptr,nullptr,&result,
+        patch_absolute,&offset,record,&published_count,&requested));
+    assert(published_count==1);
     // Invalid/in-progress native writer guard never becomes an injected sample.
-    real.storage[0].guard=11;
+    real.storage[1].guard=13;
     const Ring before_invalid=fake;
     assert(!gyro::mirror_ring(&fake,&real,layout,scratch,sizeof(scratch)));
     assert(std::memcmp(&fake,&before_invalid,sizeof(fake))==0);
