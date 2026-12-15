@@ -273,7 +273,7 @@ void gs_write_status(u64 now_ms) {
     s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
     s.active=gs_active;
     s.source_used=gs_source_used;
-    s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_patch_enabled;
+    s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_live.fresh;
     s.control_mode=gs_active?gs_math.mode:0;
     s.sample_counter=gs_last_status_counter;
     s.calibration_state=gs_auto.pending?1:gs_math.calibration_state;
