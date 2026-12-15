@@ -44,6 +44,7 @@ typedef struct {
     bool yaw_reference_valid;
     float last_input_mrad;
     float last_output_radius;
+    float diag_mapped_x,diag_mapped_y,diag_filtered_x,diag_filtered_y,diag_cut_x,diag_cut_y;
     float last_pre_x,last_pre_y; // combined gyro+gesture before game AD
     bool precision_kernel; // device stick path only; legacy mouse path unchanged
     GsRateFilter rate_filter;
