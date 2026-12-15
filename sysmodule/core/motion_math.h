@@ -34,7 +34,7 @@ typedef struct {
     float lateral_filtered_y;
     uint64_t lateral_last_calc_y_ms;
     float lateral_velocity[2]; // leaky velocity gesture (m/s approximation)
-    uint64_t lateral_last_sample_ms;
+    uint64_t lateral_last_sample_ms,lateral_last_report_id;
     bool stick_active;           // exclusive stick ownership
     uint32_t mode;               // 0=idle, 1=stick, 3=gyro
     // Calibrate stationary gyro bias; do not mistake angular velocity for an absolute angle.
