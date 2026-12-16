@@ -26,7 +26,7 @@ extern "C" {
 #define GS_CAPTURE_WAIT_MS 3000U
 #define GS_CAPTURE_LENGTH_MS 5000U
 typedef struct {uint64_t request_ms,epoch;uint32_t magic,reserved;} GsCaptureCommand;
-typedef struct {uint64_t request_ms;uint32_t magic,state,rows,dropped;} GsCaptureResult; // state: 1 armed, 2 recording, 3 saved, 4 error
+typedef struct {uint64_t request_ms;uint32_t magic,state,rows,dropped;} GsCaptureResult; // state: 1 armed, 2 recording, 3 saved, 4 I/O error, 5 partial, 6 empty
 
 #define GS_SETTINGS_FIELDS 59U
 #define GS_STICK_RIGHT 0U
