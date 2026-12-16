@@ -34,6 +34,21 @@ int main() {
         x=1e6f;y=1e6f;gs_p_compensate(&x,&y,10000,0,shape);
         assert(x<=32768&&y<=32768&&std::abs(x-y)<.001f);
     }
+    // Hardware observation: ~13500 for the Astroneer cursor, not universal.
+    for(unsigned shape=0;shape<2;shape++) {
+        for(float v:{-0.49f,0.0f,0.49f}) {
+            x=v;y=v;gs_p_compensate(&x,&y,13500,0,shape);assert(x==0&&y==0);
+        }
+        for(float v:{.5f,1.f,10.f,100.f,1000.f,10000.f,32767.f}) {
+            x=v;y=0;gs_p_compensate(&x,&y,13500,0,shape);
+            const float old=13500.f+(32767.f-13500.f)*v/32767.f;
+            assert(std::abs(x-old)<.005f&&y==0);
+            x=-v;y=0;gs_p_compensate(&x,&y,13500,0,shape);
+            assert(std::abs(x+old)<.005f&&y==0);
+        }
+    }
+    x=y=30000;gs_p_compensate(&x,&y,0,0,0);const float diagonal=x;
+    x=y=30000;gs_p_compensate(&x,&y,0,0,1);assert(x==diagonal&&y==diagonal);
     GsPrecisionCalibration calibration;
     float bias[3]={0,0,0},prior[3]={0,0,0};
     bool accepted=false;
