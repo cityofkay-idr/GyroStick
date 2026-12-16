@@ -22,7 +22,7 @@ function runPrecisionBench(){
   f.stamp=stamp;f.valid=true;return f.out=[x,y];
  }
  function cutoff(x,y,d){const n=Math.hypot(x,y);if(n<=d||n<=1e-9)return [0,0];const k=(n-d)/n;return [x*k,y*k];}
- function map(x,y,ad,buf,shape){const n=shape?Math.max(Math.abs(x),Math.abs(y)):Math.hypot(x,y);if(n<=1e-6)return [0,0];const floor=ad?Math.min(32600,ad+buf):0;const s=(floor+(32767-floor)*clamp(n/32767,0,1))/n;return [x*s,y*s];}
+ function map(x,y,ad,buf,shape){const peak=Math.max(Math.abs(x),Math.abs(y));if(ad&&peak<.5)return [0,0];const n=ad&&shape?peak:Math.hypot(x,y);if(n<=1e-6)return [0,0];const floor=ad?Math.min(32600,ad+buf):0;const s=(floor+(32767-floor)*clamp(n/32767,0,1))/n;return [x*s,y*s];}
  function output(f,t,dt,x,y,opts={}){const {window=.020,noise=.015,gain=100000,ad=0,shape=1,buffer=0}=opts;
    const v=filter(f,t,dt,window,T,x*D,y*D,noise);const c=cutoff(...v,noise);return map(c[0]*gain,c[1]*gain,ad,buffer,shape);}
  group="units";for(let i=-1000;i<=1000;i++){const r=i/360;check(close(r*TAU*95000,i*Math.PI/180*95000,1e-6),"absolute gain");}
