@@ -32,6 +32,11 @@ jobs:
           node sysmodule/tests/precision_bench.js
           gcc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer sysmodule/core/gyro_config.c sysmodule/core/motion_math.c sysmodule/tests/test_precision_pipeline.c -lm -o /tmp/gs-pipeline-test
           /tmp/gs-pipeline-test
+          gcc -std=c11 -Wall -Wextra -Werror -c sysmodule/core/gyro_config.c -o /tmp/gs-config.o
+          g++ -std=c++17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer sysmodule/tests/test_capture_outcome.cpp /tmp/gs-config.o -o /tmp/gs-capture-test
+          work="$(mktemp -d)"
+          (cd "$work" && /tmp/gs-capture-test)
+          rm -rf "$work"
       - name: Fetch pinned upstream and patch for testing
         run: |
           git clone https://github.com/Pianist13r/console-gyro-bridge.git /tmp/gs-upstream
