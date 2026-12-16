@@ -37,6 +37,8 @@ jobs:
           work="$(mktemp -d)"
           (cd "$work" && /tmp/gs-capture-test)
           rm -rf "$work"
+          g++ -std=c++17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer sysmodule/tests/test_profile_keyboard.cpp -o /tmp/gs-keyboard-test
+          /tmp/gs-keyboard-test
       - name: Fetch pinned upstream and patch for testing
         run: |
           git clone https://github.com/Pianist13r/console-gyro-bridge.git /tmp/gs-upstream
@@ -97,6 +99,9 @@ jobs:
           grep -q 'cursor_held' sysmodule/hid_mitm/out/package/source/source/gs_hook_tick.inc
           ! grep -q 'cross_enabled' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
           grep -q 'ProfileRenameGui' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          grep -q 'ProfileKeyboardView' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
+          test -s sysmodule/hid_mitm/out/package/source/overlay/source/profile_keyboard.hpp
+          ! grep -q 'groupnames\[\]' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
           grep -q 'GyroPlot' sysmodule/hid_mitm/out/package/source/overlay/source/main.cpp
 
           grep -q 'deadzone_shape' sysmodule/hid_mitm/out/package/source/source/gyrostick_motion_math.c
@@ -129,7 +134,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.15-PRECISION-TRACE
+          name: GYROSTICK-v0.15-KEYBOARD-PRECISION
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
