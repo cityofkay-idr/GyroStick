@@ -92,7 +92,11 @@ static inline void gs_p_cutoff(float *x,float *y,float cutoff,float recovery) {
 // This is an approximation for games with independent per-axis transfer curves,
 // not an inverse of an arbitrary game response.
 static inline void gs_p_compensate(float *x,float *y,uint32_t ad,uint32_t buffer,uint32_t shape) {
-    const float n=shape?fmaxf(fabsf(*x),fabsf(*y)):hypotf(*x,*y);
+    const float peak=fmaxf(fabsf(*x),fabsf(*y));
+    // Do not magnify a command which would round to (0,0) without AD.
+    if(ad && peak<0.5f){*x=*y=0;return;}
+    // With AD disabled, the inner-zone shape cannot affect saturation.
+    const float n=(ad&&shape)?peak:hypotf(*x,*y);
     if(n<=1e-6f){*x=*y=0;return;}
     const float floor=ad?fminf(32600.0f,(float)ad+buffer):0;
     const float mapped=floor+(32767-floor)*gs_p_clamp(n/32767,0,1);
