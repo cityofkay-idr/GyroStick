@@ -44,7 +44,12 @@ std::string capture_state_label(){
     if(elapsed<GS_CAPTURE_WAIT_MS)return "Старт через "+std::to_string((GS_CAPTURE_WAIT_MS-elapsed+999)/1000)+" с";
     if(elapsed<GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS)return "REC "+std::to_string((GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS-elapsed+999)/1000)+" с";
     GsCaptureResult r{};
-    if(read_capture_result(r) && r.state>=3)return r.state==3?(r.dropped?"Сохранено / пропуски":"Сохранено"):"Ошибка SD";
+    if(read_capture_result(r) && r.state>=3) {
+        if(r.state==3)return r.dropped?"Сохранено / пропуски":"Сохранено";
+        if(r.state==5)return "Запись прервана / сохранена";
+        if(r.state==6)return "Нет записанных данных";
+        return "Ошибка SD";
+    }
     return elapsed<GS_CAPTURE_WAIT_MS+GS_CAPTURE_LENGTH_MS+3000?"Сохранение":"Нет ответа модуля";
 }
 std::atomic<bool> overlay_visible{false},test_page_active{false};
@@ -352,7 +357,7 @@ public:
         auto *frame=new tsl::elm::OverlayFrame("GyroStick","Название профиля");
         auto *list=new tsl::elm::List();
         list->addItem(new tsl::elm::CategoryHeader(
-            "Имя до 24 букв / 48 байт"));
+            "Имя до 48 байт UTF-8"));
         label=new tsl::elm::ListItem("Название",value);
         list->addItem(label);
         static const char *groupnames[]={"A-Z","a-z","0-9","Пробел/знаки",
@@ -684,16 +689,16 @@ public:
         case Page::Main:
             enabled=toggle(list,"GyroStick",cfg.active,false,true);
             mode_row=cycle(list,"Режим управления",cfg.target_stick,3,mode_name);
-            profile_title=action(list,"Профили",active_profile?read_profile_name(active_profile):">",[]{tsl::changeTo<GyroGui>(Page::Profiles);});
             calibration=action(list,"Ручная калибровка",have_status?calibration_string(status.calibration_state):"A",[]{
                 commit_field(cfg.calibrate_nonce,cfg.calibrate_nonce+1);
             });
-            hud_row=toggle(list,"Плавающее окно GS",cfg.hud_stick);
+            profile_title=action(list,"Профили",active_profile?read_profile_name(active_profile):">",[]{tsl::changeTo<GyroGui>(Page::Profiles);});
+            hud_row=toggle(list,"Плавающий индикатор",cfg.hud_stick);
             clock_row=toggle(list,"Батарея и время",cfg.hud_clock);
-            sub(list,"Настройки GyroStick",Page::GS);
-            sub(list,"Настройки Physical Stick",Page::ST);
-            sub(list,"Мёртвая зона игры",Page::Deadzone);
-            extra_row=sub(list,"Доп. режим по кнопке",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
+            sub(list,"Настройки гироскопа",Page::GS);
+            sub(list,"Физический стик",Page::ST);
+            sub(list,"Компенсация мёртвой зоны игры",Page::Deadzone);
+            extra_row=sub(list,"Режим удержания кнопки",Page::Extra,cfg.cursor_enabled?cursor_button_string(cfg.cursor_button):"OFF");
             sub(list,"Настройки мыши",Page::Mouse);
             sub(list,"Перемещение консоли",Page::Movement);
             sub(list,"Диагностика",Page::Diagnostics);
@@ -718,9 +723,16 @@ public:
                 if(read_profile(slot)){active_profile=slot;last_save=Clock::now();back_pending=true;}
                 else if(slot_name)slot_name->setValue("Нет файла / ошибка");
             });
-            confirm(list,"Сохранить текущие",[this]{
-                const bool ok=write_profile(slot);if(ok)active_profile=slot;return ok;
-            });
+            if(profile_exists(slot)) {
+                confirm(list,"Перезаписать профиль",[this]{
+                    const bool ok=write_profile(slot);if(ok)active_profile=slot;return ok;
+                });
+            } else {
+                action(list,"Сохранить новый профиль","A",[this]{
+                    if(write_profile(slot)){active_profile=slot;rebuild_pending=true;}
+                    else if(slot_name)slot_name->setValue("Ошибка SD");
+                });
+            }
             action(list,"Переименовать","A",[this]{tsl::changeTo<ProfileRenameGui>(slot);});
             confirm(list,"Удалить профиль",[this]{
                 const std::string path=profile_path(slot),name=profile_name_path(slot);
@@ -746,21 +758,21 @@ public:
             toggle(list,"Инверсия Y",cfg.invert_y);
             break;
         case Page::ST:
-            number(list,"Чувствительность ST",cfg.stick_gain_pct,50,250,10,pct);
-            number(list,"Порог перехвата ST",cfg.stick_gate,300,10300,50);
-            number(list,"Чувствительность у центра ST",cfg.st_micro_pct,5,100,5,pct);
+            number(list,"Чувствительность стика",cfg.stick_gain_pct,50,250,10,pct);
+            number(list,"Порог перехвата стиком",cfg.stick_gate,300,10300,50);
+            number(list,"Чувствительность стика у центра",cfg.st_micro_pct,5,100,5,pct);
             break;
         case Page::Deadzone:
-            action(list,"Синхронизация GS/ST",cfg.st_sync?"ON":"OFF",[this]{
+            action(list,"Общая компенсация",cfg.st_sync?"ON":"OFF",[this]{
                 if(commit_field(cfg.st_sync,!cfg.st_sync))rebuild_pending=true;
             });
-            number(list,"Компенсация GS (обычный)",cfg.anti_deadzone,0,32000,50);
-            if(!cfg.st_sync)number(list,"Компенсация ST (обычный)",cfg.st_anti_deadzone,0,32000,50);
-            cycle(list,"Форма GS",cfg.deadzone_shape,2,shape_name);
-            if(!cfg.st_sync)cycle(list,"Форма ST",cfg.st_shape,2,shape_name);
+            number(list,"Компенсация гироскопа",cfg.anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Компенсация стика",cfg.st_anti_deadzone,0,32000,50);
+            cycle(list,"Форма зоны гироскопа",cfg.deadzone_shape,2,shape_name);
+            if(!cfg.st_sync)cycle(list,"Форма зоны стика",cfg.st_shape,2,shape_name);
             number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
-            heading(list,"При удержании кнопки — отдельная компенсация");
-            heading(list,"Синхронизация: ST использует GS");
+            heading(list,"Обычный режим; при удержании — свой порог");
+            heading(list,"Вкл.: стик и гироскоп используют общий порог");
             break;
         case Page::Extra:
             toggle(list,"Дополнительный режим",cfg.cursor_enabled);
@@ -768,13 +780,14 @@ public:
             heading(list,"Независимые X/Y, единиц на рад/с");
             number(list,"Чувствительность X",cfg.cursor_sense_x,GS_GAIN_MIN,GS_GAIN_MAX,1000);
             number(list,"Чувствительность Y",cfg.cursor_sense_y,GS_GAIN_MIN,GS_GAIN_MAX,1000);
-            number(list,"Компенсация GS (кнопка)",cfg.cursor_anti_deadzone,0,32000,50);
-            if(!cfg.st_sync)number(list,"Компенсация ST (кнопка)",cfg.cursor_st_anti_deadzone,0,32000,50);
-            number(list,"Чувствительность у центра ST",cfg.cursor_st_micro_pct,5,100,5,pct);
-            cycle(list,"Форма мёртвой зоны GS",cfg.cursor_shape,2,shape_name);
-            number(list,"Чувствительность ST",cfg.cursor_stick_gain_pct,50,250,10,pct);
+            number(list,"Компенсация гироскопа",cfg.cursor_anti_deadzone,0,32000,50);
+            if(!cfg.st_sync)number(list,"Компенсация стика",cfg.cursor_st_anti_deadzone,0,32000,50);
+            number(list,"Чувствительность стика у центра",cfg.cursor_st_micro_pct,5,100,5,pct);
+            cycle(list,"Форма зоны гироскопа",cfg.cursor_shape,2,shape_name);
+            number(list,"Чувствительность стика",cfg.cursor_stick_gain_pct,50,250,10,pct);
             number(list,"Быстрый поворот",cfg.cursor_fast_pct,0,300,15,pct);
             heading(list,"Действует только при удержании");
+            heading(list,"Порог игры не меняется, меняется выход стика");
             break;
         case Page::Mouse: {
             auto *left=new Item("Левая кнопка мыши",mouse_key_name(cfg.mouse_left_button));
