@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include "profile_keyboard.hpp"
 
 namespace {
 GyroStickSettings cfg=gs_default_settings();
@@ -322,106 +323,126 @@ public:
     }
 };
 
-class ProfileRenameGui : public tsl::Gui {
-    unsigned slot;
-    std::string value;
-    size_t letter=0;
-    unsigned group=0;
-    bool back_pending=false;
-    tsl::elm::ListItem *label=nullptr;
-    tsl::elm::ListItem *choice=nullptr;
-    tsl::elm::ListItem *groups=nullptr;
-    tsl::elm::ListItem *message=nullptr;
-    // Limited but genuine on-device Cyrillic/Latin character entry.
-    static const std::vector<std::string> &alphabet() {
-        static const std::vector<std::string> chars=[]{
-            std::vector<std::string> out;
-            for(char c='A';c<='Z';c++)out.emplace_back(1,c);
-            for(char c='a';c<='z';c++)out.emplace_back(1,c);
-            for(char c='0';c<='9';c++)out.emplace_back(1,c);
-            out.push_back(" ");out.push_back("-");out.push_back("_");
-            const char *ru[]={"А","Б","В","Г","Д","Е","Ё","Ж","З","И","Й",
-                "К","Л","М","Н","О","П","Р","С","Т","У","Ф","Х","Ц",
-                "Ч","Ш","Щ","Ъ","Ы","Ь","Э","Ю","Я","а","б","в","г",
-                "д","е","ё","ж","з","и","й","к","л","м","н","о",
-                "п","р","с","т","у","ф","х","ц","ч","ш","щ","ъ",
-                "ы","ь","э","ю","я"};
-            for(const auto *c:ru)out.emplace_back(c);
-            return out;
-        }();
-        return chars;
+// One screen, real touch targets; no system applet or cyclic letter picker.
+class ProfileKeyboardView : public tsl::elm::Element {
+    ProfileKeyboard &model;
+    std::function<void(ProfileKeyboard::Action)> finish;
+    std::string message;
+    int selected_row=0,selected_col=0,pressed_row=-1,pressed_col=-1;
+    bool dragging=false;
+    static constexpr int top=104,row_height=57,gap=3;
+    int key_left(int col,int count) {return getX()+getWidth()*col/count;}
+    int key_right(int col,int count) {return getX()+getWidth()*(col+1)/count;}
+    int key_top(int row) {return getY()+top+row*row_height;}
+    bool locate(int x,int y,int &row,int &col) {
+        const auto keys=model.rows();
+        const int dy=y-getY()-top;
+        if(dy<0 || x<getX() || x>=getX()+getWidth())return false;
+        row=dy/row_height;
+        if(row>=static_cast<int>(keys.size()) || dy%row_height>=row_height-gap)return false;
+        const int count=static_cast<int>(keys[row].size());
+        col=0;
+        while(col+1<count && x>=key_right(col,count))++col;
+        return x<key_right(col,count)-gap;
+    }
+    void activate(int row,int col) {
+        const auto keys=model.rows();
+        if(row<0 || row>=static_cast<int>(keys.size()) || col<0 || col>=static_cast<int>(keys[row].size()))return;
+        const auto &key=keys[row][col];
+        if(key.action==ProfileKeyboard::Save) {
+            if(!valid_profile_name(model.value)){message="Введите название";return;}
+            finish(key.action);
+        } else if(key.action==ProfileKeyboard::Cancel)finish(key.action);
+        else {
+            message=model.edit(key)?"":"Достигнут предел имени";
+            selected_col=std::min(selected_col,static_cast<int>(model.rows()[selected_row].size())-1);
+        }
     }
 public:
-    explicit ProfileRenameGui(unsigned n):slot(n),value(read_profile_name(n)) {}
-    virtual tsl::elm::Element *createUI() override {
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","Название профиля");
-        auto *list=new tsl::elm::List();
-        list->addItem(new tsl::elm::CategoryHeader(
-            "Имя до 48 байт UTF-8"));
-        label=new tsl::elm::ListItem("Название",value);
-        list->addItem(label);
-        static const char *groupnames[]={"A-Z","a-z","0-9","Пробел/знаки",
-                                   "А-Я","а-я"};
-        static const size_t starts[]={0,26,52,62,65,98};
-        static const size_t ends[]={26,52,62,65,98,131};
-        groups=new tsl::elm::ListItem("Алфавит (A)",groupnames[group]);
-        groups->setClickListener([this](u64 keys){
-            if(!(keys&HidNpadButton_A))return false;
-            group=(group+1)%6;
-            letter=starts[group];
-            groups->setValue(groupnames[group]);
-            choice->setValue(alphabet()[letter]);
-            return true;
-        });
-        list->addItem(groups);
-        choice=new tsl::elm::ListItem("Выбрать символ (A)",alphabet()[letter]);
-        choice->setClickListener([this](u64 keys){
-            if(!(keys&HidNpadButton_A))return false;
-            letter=letter+1<ends[group]?letter+1:starts[group];
-            choice->setValue(alphabet()[letter]);
-            return true;
-        });
-        list->addItem(choice);
-        auto *add=new tsl::elm::ListItem("Добавить символ","A");
-        add->setClickListener([this](u64 keys){
-            if(!(keys&HidNpadButton_A))return false;
-            const auto &c=alphabet()[letter];
-            if(value.size()+c.size()<=48 && value.size()<48) {
-                value+=c;
-                label->setValue(value);
-            }
-            return true;
-        });
-        list->addItem(add);
-        auto *del=new tsl::elm::ListItem("Удалить последнюю букву","A");
-        del->setClickListener([this](u64 keys){
-            if(!(keys&HidNpadButton_A))return false;
-            if(!value.empty()){
-                size_t i=value.size()-1;
-                while(i>0 && (((unsigned char)value[i]&0xC0)==0x80))--i;
-                value.erase(i);
-                label->setValue(value);
-            }
-            return true;
-        });
-        list->addItem(del);
-        message=new tsl::elm::ListItem("Результат","");
-        list->addItem(message);
-        auto *save=new tsl::elm::ListItem("Сохранить имя","A");
-        save->setClickListener([this](u64 keys){
-            if(!(keys&HidNpadButton_A))return false;
-            if(write_profile_name(slot,value)) {
-                back_pending=true; // return only after the callback has finished
-            } else message->setValue("Имя пустое или ошибка SD");
-            return true;
-        });
-        list->addItem(save);
-        list->addItem(new tsl::elm::CategoryHeader(
-            "B: назад, имя без изменений"));
-        frame->setContent(list);
-        return frame;
+    ProfileKeyboardView(ProfileKeyboard &m,std::function<void(ProfileKeyboard::Action)> f):model(m),finish(std::move(f)){}
+    void error(const std::string &s){message=s;}
+    void layout(u16,u16,u16,u16) override {}
+    tsl::elm::Element *requestFocus(tsl::elm::Element *,tsl::FocusDirection) override {return this;}
+    void drawFocusBackground(tsl::gfx::Renderer *) override {}
+    void drawHighlight(tsl::gfx::Renderer *) override {}
+    bool onClick(u64 keys) override {
+        if(keys&HidNpadButton_B)return false;
+        const auto rows=model.rows();
+        const int count=static_cast<int>(rows[selected_row].size());
+        if(keys&HidNpadButton_A){activate(selected_row,selected_col);return true;}
+        if(keys&HidNpadButton_Y){model.edit({"",ProfileKeyboard::Backspace});message.clear();return true;}
+        if(keys&HidNpadButton_X){model.edit({"",ProfileKeyboard::Language});selected_col=0;return true;}
+        if(keys&HidNpadButton_AnyLeft){selected_col=std::max(0,selected_col-1);return true;}
+        if(keys&HidNpadButton_AnyRight){selected_col=std::min(count-1,selected_col+1);return true;}
+        if(keys&(HidNpadButton_AnyUp|HidNpadButton_AnyDown)) {
+            const float fraction=(selected_col+.5f)/count;
+            selected_row=std::clamp(selected_row+((keys&HidNpadButton_AnyUp)?-1:1),0,static_cast<int>(rows.size())-1);
+            const int n=static_cast<int>(rows[selected_row].size());
+            selected_col=std::min(n-1,static_cast<int>(fraction*n));return true;
+        }
+        return false;
     }
-    virtual void update() override {if(back_pending){back_pending=false;tsl::goBack();return;}}
+    bool onTouch(tsl::elm::TouchEvent event,s32 x,s32 y,s32,s32,s32 ix,s32 iy) override {
+        int row=-1,col=-1;
+        const bool inside=locate(x,y,row,col);
+        using E=tsl::elm::TouchEvent;
+        if(event==E::Touch) {
+            pressed_row=inside?row:-1;pressed_col=inside?col:-1;dragging=false;
+        } else if(event==E::Scroll)dragging=true;
+        else if(event==E::Release) {
+            int first_row=-1,first_col=-1;
+            const bool match=inside && locate(ix,iy,first_row,first_col) &&
+                first_row==row && first_col==col && pressed_row==row && pressed_col==col && !dragging;
+            pressed_row=pressed_col=-1;
+            if(match){selected_row=row;selected_col=col;activate(row,col);}
+        }
+        return true;
+    }
+    void draw(tsl::gfx::Renderer *r) override {
+        const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
+        const int x=getX(),y=getY(),w=getWidth();
+        r->drawRect(x,y,w,78,color(0xE333));
+        const auto letters=ProfileKeyboard::split(model.value);
+        // 16 codepoints per line: worst-case 48 ASCII chars fit three lines.
+        for(size_t i=0;i<letters.size();i+=16) {
+            std::string line;
+            for(size_t j=i;j<std::min(i+16,letters.size());++j)line+=letters[j];
+            r->drawString(line.c_str(),false,x+6,y+20+static_cast<int>(i/16)*22,17,color(0xFFFF),w-12);
+        }
+        if(model.value.empty())r->drawString("Введите имя",false,x+6,y+25,17,color(0xFAAA));
+        const std::string info=message.empty()?std::to_string(model.value.size())+"/48 байт · B отмена":message;
+        r->drawString(info.c_str(),false,x,y+95,14,color(message.empty()?0xFBBB:0xF55F),w);
+        const auto keys=model.rows();
+        for(int row=0;row<static_cast<int>(keys.size());++row) {
+            const int count=static_cast<int>(keys[row].size());
+            for(int col=0;col<count;++col) {
+                const int left=key_left(col,count),width=key_right(col,count)-left-gap,ky=key_top(row);
+                const bool chosen=selected_row==row&&selected_col==col;
+                r->drawRect(left,ky,width,row_height-gap,color(chosen?0xF586:row==5?0xF454:0xE444));
+                const int font=row<4?20:row==4?13:18;
+                const auto &label=keys[row][col].label;
+                const int estimate=static_cast<int>(ProfileKeyboard::split(label).size())*font*3/5;
+                r->drawString(label.c_str(),false,left+std::max(2,(width-estimate)/2),ky+34,font,color(0xFFFF),width-3);
+            }
+        }
+    }
+};
+class ProfileRenameGui : public tsl::Gui {
+    unsigned slot;
+    ProfileKeyboard keyboard;
+    ProfileKeyboardView *view=nullptr;
+    bool back_pending=false;
+public:
+    explicit ProfileRenameGui(unsigned n):slot(n),keyboard(read_profile_name(n)){}
+    tsl::elm::Element *createUI() override {
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","Название профиля");
+        view=new ProfileKeyboardView(keyboard,[this](ProfileKeyboard::Action action){
+            if(action==ProfileKeyboard::Cancel || write_profile_name(slot,keyboard.value))back_pending=true;
+            else if(view)view->error("Ошибка сохранения на SD");
+        });
+        frame->setContent(view);return frame;
+    }
+    void update() override {if(back_pending){back_pending=false;tsl::goBack();return;}}
 };
 
 // Separate pages: mode edits never push another copy of the root.
@@ -446,7 +467,7 @@ bool fresh_status() {
            now-last_observed_change<std::chrono::seconds(3);
 }
 std::string mode_name(unsigned v) {return v==GS_TARGET_MOUSE?"Мышь":v==GS_STICK_LEFT?"LS":"RS";}
-std::string shape_name(unsigned v){return v?"Квадрат":"Круг";}
+std::string shape_name(unsigned v){return v?"Квадрат (вектор)":"Круг";}
 std::string mouse_key_name(unsigned v){static const char *n[]={"L","R","ZL","ZR","OFF"};return n[v<=4?v:4];}
 std::string axis_name(unsigned v){return v==0?"X":v==1?"Y":"Z";}
 std::string pct(unsigned v){return std::to_string(v)+"%";}
@@ -772,6 +793,7 @@ public:
             if(!cfg.st_sync)cycle(list,"Форма зоны стика",cfg.st_shape,2,shape_name);
             number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
             heading(list,"Обычный режим; при удержании — свой порог");
+            heading(list,"13500 ≈ 41,2% HID (пример Astroneer)");
             heading(list,"Вкл.: стик и гироскоп используют общий порог");
             break;
         case Page::Extra:
