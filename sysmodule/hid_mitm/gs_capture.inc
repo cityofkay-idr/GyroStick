@@ -28,6 +28,7 @@ void gs_capture_result(u32 state) {
     else remove(GS_CAPTURE_RESULT_PATH ".tmp");
 }
 void gs_capture_save(bool complete) {
+    if(!gs_capture_count){gs_capture_result(6);return;}
     mkdir("sdmc:/config",0777);mkdir("sdmc:/config/gyrostick",0777);mkdir(GS_CAPTURE_DIR,0777);
     char date[32]="unknown-date";
     const time_t epoch=static_cast<time_t>(gs_capture_cmd.epoch);
@@ -50,7 +51,7 @@ void gs_capture_save(bool complete) {
     }
     if(ok)ok=rename(tmp,path)==0;
     if(!ok)remove(tmp);
-    gs_capture_result(ok?3U:4U);
+    gs_capture_result(ok?(complete?3U:5U):4U);
 }
 void gs_capture_poll(u64 now) {
     if(gs_capture_state==1 || gs_capture_state==2) {
