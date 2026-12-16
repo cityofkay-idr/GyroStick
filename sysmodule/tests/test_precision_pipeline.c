@@ -157,6 +157,18 @@ int main(void) {
     gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,1000,0,&u,&v);assert(u>=16000&&v==0);
     c.st_sync=0;c.cursor_st_anti_deadzone=0;gs_seal_settings(&c);
     gs_effective_settings(&c,true,&extra);apply(&m,&extra,100,1000,0,&u,&v);assert(u==1500&&v==0);
+    /* Ownership is independent of the response curve. Changing micro 100 to
+       99 or AD 0 to 1 must not silently subtract the takeover threshold. */
+    c=config();c.stick_gain_pct=100;c.st_sync=0;c.st_micro_pct=100;
+    c.st_anti_deadzone=0;c.anti_deadzone_buffer=0;gs_seal_settings(&c);init(&m);
+    apply(&m,&c,100,1000,0,&x,&y);assert(x==1000&&y==0);
+    c.st_micro_pct=99;gs_seal_settings(&c);apply(&m,&c,100,1000,0,&u,&v);
+    assert(u>=990&&u<=1000&&v==0);
+    c.st_micro_pct=100;c.st_anti_deadzone=1;gs_seal_settings(&c);
+    apply(&m,&c,100,1000,0,&u,&v);assert(u>=1000&&u<=1001&&v==0);
+    c.st_anti_deadzone=13500;gs_seal_settings(&c);
+    apply(&m,&c,100,1000,0,&u,&v);assert(u==14088&&v==0);
+    puts("PASS physical-stick curve continuity and measured 13500 compensation");
     puts("PASS GS/ZL/ST independent game compensation and mode selection");
     puts("PASS slow equal-angle motion, actual-noise reversal and soft threshold");
     puts("PASS actual C pipeline: filtering, stop, reversal, noise, ZL, ST, stale, bias and tick cadence");
