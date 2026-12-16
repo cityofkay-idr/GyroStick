@@ -131,7 +131,6 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     m->diag_mapped_x=m->diag_mapped_y=m->diag_filtered_x=m->diag_filtered_y=m->diag_cut_x=m->diag_cut_y=0;
 
     const float engage=(float)config->stick_gate;
-    const float release=engage*0.60f; // hysteresis prevents jitter at the border
 
     const bool owns=gs_stick_owns(m->stick_active,physical_mag,engage);
     if(owns || m->stick_active) {
@@ -155,18 +154,12 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
             float sx=(float)px*gain,sy=(float)py*gain;
             const uint32_t ad=config->st_sync?config->anti_deadzone:config->st_anti_deadzone;
             const uint32_t shape=config->st_sync?config->deadzone_shape:config->st_shape;
-            if(ad || config->st_micro_pct!=100) {
-                // At engage start at the common floor. Hysteresis retains
-                // minimum output until release, without any time delay.
-                const float mag=hypotf((float)px,(float)py);
-                const float t=mag>release?maxf(1.0f/32767.0f,
-                    clamp((mag-engage)/(32767.0f-engage),0,1)):0;
-                const float scale=mag>0.000001f?t*32767.0f/mag:0;
-                sx*=scale;sy*=scale;
-                shape_micro(&sx,&sy,config->st_micro_pct,20);
-                gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
-            }
+            // The takeover threshold selects the owner, not a second
+            // physical-stick deadzone. Do not switch normalization formulas
+            // when the near-centre gain or game compensation changes.
+            shape_micro(&sx,&sy,config->st_micro_pct,20);
             m->last_pre_x=sx;m->last_pre_y=sy;
+            if(ad)gs_p_compensate(&sx,&sy,ad,config->anti_deadzone_buffer,shape);
             *ox=clamp_stick(sx);*oy=clamp_stick(sy);
             m->last_output_radius=hypotf((float)*ox,(float)*oy);
             return true; // physical stick speed works without any gyro stream
