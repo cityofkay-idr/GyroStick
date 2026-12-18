@@ -49,6 +49,27 @@ int main() {
     }
     x=y=30000;gs_p_compensate(&x,&y,0,0,0);const float diagonal=x;
     x=y=30000;gs_p_compensate(&x,&y,0,0,1);assert(x==diagonal&&y==diagonal);
+    // Sweep all postures across the previous discontinuity and compare
+    // the adapted math with the actual pinned library implementation.
+    for(unsigned mode=1;mode<=2;mode++) {
+        float prev_x=0,prev_y=0;
+        for(int i=0;i<=3600;i++) {
+            const float a=i*GS_RAD_PER_DEG*.1f;
+            const float gx=std::cos(a),gy=std::sin(a)*.6f,gz=std::sin(a)*.8f;
+            const float wx=.12f,wy=-.2f,wz=.3f;
+            float actual_x,actual_y,reference_x,reference_y;
+            gs_p_orient(wx,wy,wz,gx,gy,gz,mode,&actual_x,&actual_y);
+            if(mode==1)GamepadMotion::CalculatePlayerSpaceGyro(reference_y,reference_x,wx,wy,wz,gx,gy,gz);
+            else GamepadMotion::CalculateWorldSpaceGyro(reference_y,reference_x,wx,wy,wz,gx,gy,gz);
+            assert(std::abs(actual_x+reference_x)<.0001f&&std::abs(actual_y-reference_y)<.0001f);
+            assert(std::isfinite(actual_x)&&std::isfinite(actual_y));
+            if(i)assert(std::hypot(actual_x-prev_x,actual_y-prev_y)<.015f);
+            prev_x=actual_x;prev_y=actual_y;
+        }
+    }
+    float px,py;gs_p_orient(.1f,.2f,.3f,0,0,1,0,&px,&py);
+    assert(px==.2f&&py==.1f);
+    std::puts("PASS precision orientation: 7202 postures, pinned GamepadMotionHelpers reference");
     GsPrecisionCalibration calibration;
     float bias[3]={0,0,0},prior[3]={0,0,0};
     bool accepted=false;
