@@ -121,12 +121,12 @@ replace("source/bridge.cpp",
                 (__atomic_load_n(&from.count,__ATOMIC_ACQUIRE) || to.count || to.buffer_count!=r.capacity))
                 {
                     const bool exact=inject && target && gs_math.precision_kernel && !gs_test_active;
-                    const bool log=target && gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE;
+                    const bool log=target && gs_cfg.target_stick!=GS_TARGET_MOUSE && (gs_capture_recording() || gs_test_active);
                     gyro::RingResult result{};
                     const bool ok=gyro::mirror_ring(dest+r.offset,source+r.offset,r,ring_scratch,sizeof(ring_scratch),
                         nullptr,nullptr,&result,
                         (inject && target) ? gs_patch_state : nullptr,nullptr,
-                        log ? gs_capture_published : nullptr,nullptr,
+                        log ? gs_on_published : nullptr,nullptr,
                         exact ? &gs_patch_sample : nullptr);
                     // A raced native frame is never patched with an unrelated
                     // command. One deferred tick is allowed; then fail open.
