@@ -88,6 +88,30 @@ static inline void gs_p_cutoff(float *x,float *y,float cutoff,float recovery) {
         *x*=f;*y*=f;
     }
 }
+// Adapted from pinned GamepadMotionHelpers player/world-space transforms
+// (MIT, GamepadMotion.hpp in the generated source). The library returns
+// pitch X, negative gravity yaw Y; GyroStick uses screen X=positive gravity
+// yaw and screen Y=pitch to preserve the ordinary upright convention.
+// Gravity is normalized by its actual vector length, never by a projected
+// Y/Z length. No discrete fallback at a particular tilt angle.
+static inline void gs_p_orient(float wx,float wy,float wz,float gx,float gy,float gz,
+                               unsigned mode,float *x,float *y) {
+    *x=wy;*y=wx;
+    const float n=hypotf(gx,hypotf(gy,gz));
+    if(!mode || !isfinite(n) || n<=0.15f)return;
+    gx/=n;gy/=n;gz/=n;
+    if(mode==1) {
+        const float yaw=gy*wy+gz*wz;
+        *x=copysignf(fminf(fabsf(yaw)*1.41f,hypotf(wy,wz)),yaw);
+        return;
+    }
+    *x=gx*wx+gy*wy+gz*wz;
+    // Project local pitch axis onto the plane perpendicular to gravity.
+    const float px=1-gx*gx,py=-gx*gy,pz=-gx*gz;
+    const float plen=hypotf(px,hypotf(py,pz));
+    const float side=gs_p_clamp((fmaxf(fabsf(gy),fabsf(gz))-.125f)/.125f,0,1);
+    *y=plen>1e-6f?side*(px*wx+py*wy+pz*wz)/plen:0;
+}
 // Circle (L2) or square (Linf) boundary. Scale the vector as a whole.
 // This is an approximation for games with independent per-axis transfer curves,
 // not an inverse of an arbitrary game response.
