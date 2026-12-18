@@ -106,6 +106,12 @@ uint32_t gs_snap_value(uint32_t offset,uint32_t step,uint32_t low,uint32_t high)
     const uint64_t v=(uint64_t)low+(((uint64_t)offset+step/2)/step)*step;
     return v>high?high:(uint32_t)v;
 }
+bool gs_test_vector(uint32_t amplitude,uint32_t direction,int32_t *x,int32_t *y) {
+    if(!x||!y||amplitude>32767||direction>7)return false;
+    static const int8_t dx[8]={1,1,0,-1,-1,-1,0,1},dy[8]={0,1,1,1,0,-1,-1,-1};
+    const int32_t r=(int32_t)(direction&1?((uint64_t)amplitude*707107U+500000U)/1000000U:amplitude);
+    *x=r*dx[direction];*y=r*dy[direction];return true;
+}
 void gs_seal_test(GsTestCommand *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GsTestCommand,checksum));
 }
