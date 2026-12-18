@@ -25,12 +25,14 @@ bool gs_trace_armed=false;
 bool gs_diag_cursor=false,gs_test_active=false;
 u64 gs_test_read_ms=0;
 GsTestCommand gs_test{};
+u32 gs_test_published_id=0;
+u64 gs_test_published_sample=0;
 void gs_read_test(u64 now) {
     if(gs_test_read_ms && now-gs_test_read_ms<100)return;
     gs_test_read_ms=now;
     FILE *f=fopen(GS_TEST_PATH,"rb");if(!f){gs_test={};return;}
-    GsTestCommand v{};const bool ok=fread(&v,1,sizeof(v),f)==sizeof(v);fclose(f);
-    if(ok&&gs_validate_test(&v,static_cast<u32>(now)))gs_test=v;
+    GsTestCommand v{};const bool ok=fread(&v,1,sizeof(v),f)==sizeof(v) && fgetc(f)==EOF && !ferror(f);fclose(f);
+    if(ok&&gs_validate_test(&v,static_cast<u32>(now)))gs_test=v;else gs_test={};
 }
 GyroStickStatus gs_live{};
 GsMouseMotion gs_mouse_motion{};
@@ -89,6 +91,17 @@ bool gs_publish_mouse(u64 now) {
 }
 
 #include "gs_capture.inc"
+
+void gs_on_published(void *state,void *ctx) {
+    const auto &p=*static_cast<const HidNpadCommonState *>(state);
+    if(gs_test_active && (p.attributes&HidNpadAttribute_IsConnected)) {
+        const auto &s=gs_selected_stick(p,gs_cfg.target_stick==GS_STICK_LEFT);
+        if(s.x==gs_test.x && s.y==gs_test.y) {
+            gs_test_published_id=gs_test.request_id;gs_test_published_sample=p.sampling_number;
+        }
+    }
+    gs_capture_published(state,ctx);
+}
 
 void gs_reset_precision_clock() {
     gs_precision_seen=false;gs_precision_source=0;
@@ -210,13 +223,14 @@ void gs_load_settings(u64 now_ms) {
            input.mouse_left_button!=gs_cfg.mouse_left_button || input.mouse_clutch_button!=gs_cfg.mouse_clutch_button ||
            input.mouse_toggle!=gs_cfg.mouse_toggle || input.source!=gs_cfg.source ||
            input.active!=gs_cfg.active) gs_mouse_motion.reset();
+        const bool reset_motion=first_load || gs_motion_settings_changed(&gs_cfg,&input);
         gs_loaded_generation=input.generation;
         gs_cfg=input;
         // Never auto-enable a new boot from saved settings.
         gs_active=!first_load && input.active;
-        gs_math_reset(&gs_math);
+        if(reset_motion)gs_math_reset(&gs_math);
         gs_math.precision_kernel=input.target_stick!=GS_TARGET_MOUSE;
-        if(preserve) {
+        if(reset_motion && preserve) {
             for(unsigned i=0;i<3;i++)gs_math.gyro_bias[i]=biases[i];
             gs_math.calibration_state=calib_state==2?2:0;
             gs_math.yaw_reference_sign=yaw_sign;
@@ -271,7 +285,7 @@ void gs_write_status(u64 now_ms) {
     gs_status_written_ms=now_ms;
     GyroStickStatus s=gs_live;
     s.magic=GS_CONFIG_MAGIC;s.version=GS_STATUS_VERSION;
-    s.active=gs_active;
+    s.active=gs_active;s.applied_generation=gs_loaded_generation;
     s.source_used=gs_source_used;
     s.fresh=gs_cfg.target_stick==GS_TARGET_MOUSE?gs_mouse_virtual:gs_live.fresh;
     s.control_mode=gs_active?gs_math.mode:0;
@@ -308,7 +322,7 @@ void gs_patch_state(void *state,void *) {
         pad->buttons &= ~gs_mouse_mask;
     } else if(gs_test_active) {
         auto &stick=gs_selected_stick(*pad,gs_cfg.target_stick==GS_STICK_LEFT);
-        stick.x=static_cast<s32>(gs_test.value);stick.y=0;
+        stick.x=gs_test.x;stick.y=gs_test.y;
         // Navigation of the test overlay must not operate the game; ZL remains native.
         pad->buttons &= ~(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A|HidNpadButton_B);
     } else if(gs_math.precision_kernel) {
