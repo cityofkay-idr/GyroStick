@@ -1,4 +1,4 @@
-name: Build GyroStick v0.15 precision trace
+name: Build GyroStick v0.15.1 verified precision
 
 on:
   push:
@@ -78,7 +78,7 @@ jobs:
           ! grep -Eq '600000|gs_expired|seconds_left|gs_session_start_ms' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           ! grep -q 'gyrostick_pulse' sysmodule/hid_mitm/out/package/source/source/bridge.cpp
           grep -q 'GS_CONFIG_VERSION 15U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
-          grep -q 'GS_STATUS_VERSION 16U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
+          grep -q 'GS_STATUS_VERSION 17U' sysmodule/hid_mitm/out/package/source/source/gyrostick_config.h
           grep -q 'hid:dbg' sysmodule/hid_mitm/out/package/source/bridge.json
           grep -q 'hiddbgSetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
           grep -q 'hiddbgUnsetMouseAutoPilotState' sysmodule/hid_mitm/out/package/source/source/gs_hook_globals.inc
@@ -134,7 +134,7 @@ jobs:
       - name: Upload GyroStick module plus settings overlay and source
         uses: actions/upload-artifact@v4
         with:
-          name: GYROSTICK-v0.15-KEYBOARD-PRECISION
+          name: GYROSTICK-v0.15.1-VERIFIED-PRECISION
           path: sysmodule/hid_mitm/out/package/
           if-no-files-found: error
           retention-days: 7
