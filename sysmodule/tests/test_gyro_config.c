@@ -6,7 +6,7 @@
 int main(void) {
     GyroStickSettings c=gs_default_settings(),e;
     assert(sizeof(c)==GS_SETTINGS_FIELDS*sizeof(uint32_t));
-    assert(GS_CONFIG_VERSION==15&&GS_STATUS_VERSION==16);
+    assert(GS_CONFIG_VERSION==15&&GS_STATUS_VERSION==17);
     assert(sizeof(GsCaptureCommand)==24&&sizeof(GsCaptureResult)==24);
     assert(gs_validate_settings(&c)&&!c.active);
     assert(c.sense_x==95000&&c.sense_y==95000);
@@ -46,9 +46,16 @@ int main(void) {
     assert(gs_step_value(31999,50,1,0,32000)==32000);
     assert(gs_snap_value(9876,50,0,32000)==9900);
     assert(gs_snap_value(32767,500,0,32767)==32767);
-    GsTestCommand t={GS_CONFIG_MAGIC,1000,32767,GS_STICK_RIGHT,0};
+    GsTestCommand t={GS_CONFIG_MAGIC,1000,123,32767,-32767,GS_STICK_RIGHT,0};
+    assert(sizeof(t)==28);
     gs_seal_test(&t);assert(gs_validate_test(&t,1850)&&!gs_validate_test(&t,1851));
-    t.value=32768;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
+    t.x=32768;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
+    t.x=0;t.y=-32768;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
+    t.y=0;t.request_id=0;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
+    c=gs_default_settings();e=c;
+    e.hud_stick=1;e.hud_clock=1;e.diagnostics_on=1;e.generation++;e.calibrate_nonce++;e.auto_calibrate=0;
+    gs_seal_settings(&e);assert(!gs_motion_settings_changed(&c,&e));
+    e.sense_x++;gs_seal_settings(&e);assert(gs_motion_settings_changed(&c,&e));
     GyroStickStatus status={0};status.magic=GS_CONFIG_MAGIC;status.version=GS_STATUS_VERSION;
     gs_seal_status(&status);assert(gs_validate_status(&status));
     status.version=15;gs_seal_status(&status);assert(!gs_validate_status(&status));
