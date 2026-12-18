@@ -50,6 +50,14 @@ int main(void) {
     assert(sizeof(t)==28);
     gs_seal_test(&t);assert(gs_validate_test(&t,1850)&&!gs_validate_test(&t,1851));
     t.x=32768;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
+    for(uint32_t a=0;a<=32767;a+=1)for(uint32_t d=0;d<8;d++) {
+        int32_t x,y,u,v;assert(gs_test_vector(a,d,&x,&y));
+        assert(gs_test_vector(a,(d+4)%8,&u,&v)&&x==-u&&y==-v);
+        assert(x>=-32767&&x<=32767&&y>=-32767&&y<=32767);
+        if(!(d&1))assert((x==0||y==0)&&(x==(int32_t)a||x==-(int32_t)a||y==(int32_t)a||y==-(int32_t)a));
+    }
+    int32_t tx,ty;assert(gs_test_vector(13500,1,&tx,&ty)&&tx==9546&&ty==9546);
+    assert(!gs_test_vector(32768,0,&tx,&ty)&&!gs_test_vector(0,8,&tx,&ty));
     t.x=0;t.y=-32768;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
     t.y=0;t.request_id=0;gs_seal_test(&t);assert(!gs_validate_test(&t,1000));
     c=gs_default_settings();e=c;
