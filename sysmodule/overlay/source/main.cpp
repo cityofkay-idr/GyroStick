@@ -15,6 +15,13 @@
 #include "profile_keyboard.hpp"
 
 namespace {
+std::string fit_text(tsl::gfx::Renderer *r,const std::string &s,float size,int width) {
+    if(s.empty()||width<=0)return "";
+    const auto measured=r->drawString(s.c_str(),false,0,0,size,tsl::style::color::ColorTransparent);
+    if(measured.first<=static_cast<unsigned>(width))return s;
+    const auto dots=r->drawString("…",false,0,0,size,tsl::style::color::ColorTransparent);
+    return r->limitStringLength(s,false,size,std::max(1,width-int(dots.first)));
+}
 GyroStickSettings cfg=gs_default_settings();
 GyroStickStatus status{};
 bool have_status=false;
@@ -227,7 +234,6 @@ std::string orientation_string(unsigned v){
 std::string calibration_string(unsigned v){
     return v==1?"Не двигайте":v==2?"Готово":"Нет";
 }
-void write_field(uint32_t &field,uint32_t v){field=v;save_cfg();}
 }
 
 
@@ -237,7 +243,7 @@ public:
         const int left=this->getX()+16,top=this->getY();
         const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
         auto line=[&](int y,const std::string &v,u16 c=0xFFFF) {
-            r->drawString(v.c_str(),false,left,top+y,17,color(c));
+            r->drawString(fit_text(r,v,17,std::max(1,int(getWidth())-24)).c_str(),false,left,top+y,17,color(c));
         };
         if(!have_status) {
             line(36,"Нет свежих данных модуля",0xF55F);
@@ -459,10 +465,10 @@ public:
         r->drawRect(getX(),y,getWidth(),1,color(0xF555));
         const auto &name=getText();const auto &value=getValue();
         const int title_y=value.empty()?y+44:y+26;
-        const auto title=r->limitStringLength(name,false,20,w);
+        const auto title=fit_text(r,name,20,w);
         r->drawString(title.c_str(),false,x,title_y,20,color(0xFFFF),w);
         if(!value.empty()){
-            const auto shown=r->limitStringLength(value,false,17,w);
+            const auto shown=fit_text(r,value,17,w);
             r->drawString(shown.c_str(),false,x,y+53,17,color(0xA5F9),w);
         }
     }
@@ -547,7 +553,7 @@ public:
     void draw(tsl::gfx::Renderer *r) override {
         const int x=getX()+14,y=getY(),w=std::max(1,int(getWidth())-28);
         auto col=[](u16 c){return tsl::gfx::Renderer::a(c);};
-        r->drawString(r->limitStringLength(name,false,16,w).c_str(),false,x,y+18,16,col(0xFFFF));
+        r->drawString(fit_text(r,name,16,w).c_str(),false,x,y+18,16,col(0xFFFF));
         const auto val=label(value);
         const auto [vw,vh]=r->drawString(val.c_str(),false,0,0,17,tsl::style::color::ColorTransparent);
         (void)vh;r->drawString(val.c_str(),false,x+std::max(0,w-int(vw)),y+37,17,col(0xA5F9),w);
@@ -733,7 +739,6 @@ void heading(List *l,const std::string &v){l->addItem(new tsl::elm::CategoryHead
 }
 class GyroGui : public tsl::Gui {
     Page page;unsigned slot;
-    uint32_t displayed_generation=0;
     bool rebuild_pending=false,back_pending=false;
     unsigned frames=0;
     Item *enabled=nullptr,*calibration=nullptr,*profile_title=nullptr,*slot_name=nullptr;
@@ -756,7 +761,6 @@ public:
     virtual tsl::elm::Element *createUI() override {
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=config_row=nullptr;
         profile_rows.fill(nullptr);
-        displayed_generation=cfg.generation;
         auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.15.1 · Precision");
         auto *list=new List();
         switch(page) {
