@@ -82,9 +82,9 @@ bool read_status() {
     FILE *f=fopen(GS_STATUS_PATH,"rb");
     if(!f)return false;
     GyroStickStatus tmp{};
-    bool good=fread(&tmp,1,sizeof(tmp),f)==sizeof(tmp);
-    fclose(f);
-    if(good&&gs_validate_status(&tmp)){status=tmp;return true;}
+    const bool good=fread(&tmp,1,sizeof(tmp),f)==sizeof(tmp) && fgetc(f)==EOF && !ferror(f);
+    const bool closed=fclose(f)==0;
+    if(good&&closed&&gs_validate_status(&tmp)){status=tmp;return true;}
     return false;
 }
 // Commit a completed temporary file. Never rotate an invalid primary over
@@ -629,42 +629,78 @@ Item *number(List *l,const std::string &name,uint32_t &field,int low,int high,in
     });
     l->addItem(i);return i;
 }
-void stop_test() {remove(GS_TEST_PATH);}
-bool write_test(uint32_t value) {
-    GsTestCommand cmd{GS_CONFIG_MAGIC,static_cast<uint32_t>(armTicksToNs(armGetSystemTick())/1000000ULL),value,cfg.target_stick,0};
+void stop_test() {remove(GS_TEST_PATH);remove(GS_TEST_PATH ".tmp");}
+uint32_t next_test_id() {
+    static uint32_t last=0;
+    uint32_t id=static_cast<uint32_t>(armTicksToNs(armGetSystemTick())/1000000ULL);
+    if(!id || id==last)id=last+1;
+    if(!id)id=1;
+    last=id;return id;
+}
+bool write_test(uint32_t value,uint32_t direction,uint32_t id) {
+    int32_t x=0,y=0;if(!gs_test_vector(value,direction,&x,&y))return false;
+    GsTestCommand cmd{GS_CONFIG_MAGIC,static_cast<uint32_t>(armTicksToNs(armGetSystemTick())/1000000ULL),id,x,y,cfg.target_stick,0};
     gs_seal_test(&cmd);
     mkdir("sdmc:/config",0777);mkdir("sdmc:/config/gyrostick",0777);
-    FILE *f=fopen(GS_TEST_PATH,"wb");if(!f)return false;
-    const bool good=fwrite(&cmd,1,sizeof(cmd),f)==sizeof(cmd);
-    return fclose(f)==0&&good;
+    FILE *f=fopen(GS_TEST_PATH ".tmp","wb");if(!f)return false;
+    bool good=fwrite(&cmd,1,sizeof(cmd),f)==sizeof(cmd);
+    good=fclose(f)==0&&good;
+    if(!good){remove(GS_TEST_PATH ".tmp");return false;}
+    if(remove(GS_TEST_PATH)!=0 && errno!=ENOENT){remove(GS_TEST_PATH ".tmp");return false;}
+    if(rename(GS_TEST_PATH ".tmp",GS_TEST_PATH)!=0){remove(GS_TEST_PATH ".tmp");return false;}
+    return true;
 }
 class DeadzoneTestGui : public tsl::Gui {
-    uint32_t value=0,step=50;StepField *field=nullptr;
+    uint32_t value=0,step=50,direction=0,request_id=0;StepField *field=nullptr;
     Clock::time_point last{};
-    bool focus_released=false;
-    Item *actual=nullptr;
+    bool focus_released=false,write_ok=false;
+    Item *actual=nullptr,*confirmation=nullptr,*requested=nullptr;
+    static std::string direction_name(uint32_t d) {
+        static const char *names[]={"→","↗","↑","↖","←","↙","↓","↘"};
+        return names[d%8];
+    }
+    void changed(){
+        request_id=next_test_id();last={};write_ok=false;
+        int32_t x=0,y=0;gs_test_vector(value,direction,&x,&y);
+        if(requested)requested->setValue(std::to_string(x)+" / "+std::to_string(y));
+        if(confirmation)confirmation->setValue("Ожидание");
+    }
 public:
     tsl::elm::Element *createUI() override {
-        stop_test();test_page_active.store(true);auto *frame=new tsl::elm::OverlayFrame("Измерение мёртвой зоны","Удерживай ZL для курсора");
+        stop_test();test_page_active.store(true);
+        auto *frame=new tsl::elm::OverlayFrame("Измерение зоны","Прямой выход HID");
         auto *l=new List;
-        l->addItem(new ExactSlider("Выход стика",value,step,0,32767,
-            [](unsigned v){return std::to_string(v);},[this](uint32_t v){value=v;last={};return true;}));
+        auto *dir=new Item("Направление",direction_name(direction));
+        dir->setClickListener([this,dir](u64 k){
+            if(!action_key(k))return false;
+            direction=(direction+1)%8;dir->setValue(direction_name(direction));changed();return true;
+        });l->addItem(dir);
+        l->addItem(new ExactSlider("Амплитуда",value,step,0,32767,
+            [](unsigned v){return std::to_string(v)+" / "+std::to_string((v*100U+16383U)/32767U)+"%";},
+            [this](uint32_t v){value=v;changed();return true;}));
         field=new StepField(step,32767);l->addItem(field);
-        actual=new Item("Факт. HID X / Y","Ожидание");l->addItem(actual);
-        l->addItem(new tsl::elm::CategoryHeader("Прямой выход, без компенсации GS/ST"));
+        requested=new Item("Задано X / Y","0 / 0");l->addItem(requested);
+        actual=new Item("HID X / Y","—");l->addItem(actual);
+        confirmation=new Item("Публикация","Ожидание");l->addItem(confirmation);
+        l->addItem(new tsl::elm::CategoryHeader("Курсор: удерживайте кнопку игры"));
+        l->addItem(new tsl::elm::CategoryHeader("B: завершить тест"));
+        changed();
         frame->setContent(l);return frame;
     }
     ~DeadzoneTestGui() override {test_page_active.store(false);stop_test();}
     void update() override {
-        if(!overlay_visible.load()){focus_released=false;last={};return;}
+        if(!overlay_visible.load()){focus_released=false;last={};request_id=0;return;}
         if(tsl::Overlay::get()->fadeAnimationPlaying())return;
-        if(!focus_released){tsl::hlp::requestForeground(false);focus_released=true;}
-        if(cfg.target_stick==GS_TARGET_MOUSE)return;
+        if(cfg.target_stick==GS_TARGET_MOUSE){stop_test();if(confirmation)confirmation->setValue("Нужен выход на стик");return;}
+        if(!focus_released){tsl::hlp::requestForeground(false);focus_released=true;value=0;changed();}
         const auto now=Clock::now();
-        if(now-last>=std::chrono::milliseconds(200) && overlay_visible.load()){
-            last=now;write_test(value);if(!overlay_visible.load())stop_test();
-            const bool valid=fresh_status() && status.fresh && status.live_test && status.live_target==cfg.target_stick;
-            if(actual)actual->setValue(valid?std::to_string(status.live_output_x)+" / "+std::to_string(status.live_output_y):"Нет подтверждения");
+        if(now-last>=std::chrono::milliseconds(150) && overlay_visible.load()){
+            last=now;write_ok=write_test(value,direction,request_id);
+            if(!overlay_visible.load())stop_test();
+            const bool valid=fresh_status() && status.fresh && status.live_target==cfg.target_stick;
+            const bool ack=valid && status.live_test && status.test_ack==request_id;
+            if(actual)actual->setValue(valid?std::to_string(status.live_output_x)+" / "+std::to_string(status.live_output_y):"—");
+            if(confirmation)confirmation->setValue(!write_ok?"Ошибка SD":ack?"Подтверждена":!valid?"Нет HID":!status.active?"Гироскоп выключен":"Ожидание");
         }
     }
     bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
