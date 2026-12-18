@@ -274,8 +274,8 @@ public:
         } else {
             line(194,"Физ. X "+std::to_string(status.live_native_x)+" Y "+std::to_string(status.live_native_y));
             line(222,status.fresh?"Выход X "+std::to_string(status.live_output_x)+" Y "+std::to_string(status.live_output_y):"Нет подтверждённого HID");
-            line(250,"GS X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
-            line(278,"ST "+std::to_string(status.live_st_gain)+"%   GS/ST AD "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
+            line(250,"Усиление X "+std::to_string(status.live_sense_x)+" Y "+std::to_string(status.live_sense_y));
+            line(278,"Компенсация: "+std::to_string(status.live_ad)+"/"+std::to_string(status.live_st_ad));
             line(306,"Фильтр "+std::to_string(cfg.smoothing_ms)+" мс; порог "+std::to_string(cfg.deadzone_mrad)+" мрад/с");
             const int cx=this->getX()+this->getWidth()/2,cy=top+401,radius=70;
             r->drawCircle(cx,cy,radius,false,color(0xFEEE));
@@ -288,14 +288,13 @@ public:
             };
             point(status.live_native_x,status.live_native_y,0xFFB5);
             if(status.fresh)point(status.live_output_x,status.live_output_y,0xA5F9);
-            line(486,"Жёлтый: ST   Зелёный: выход GS/ST");
+            line(486,"Жёлтый: стик; зелёный: выход HID");
         }
-        line(522,"HID кнопка / данные игры раздельно");
-        line(550,"B: назад");
+        line(512,"HID: данные модуля, не пиксели игры",0xFBBB);
     }
-    virtual void layout(u16 x,u16 y,u16 w,u16 h) override {
-        this->setBoundaries(x,y,w,h);
-    }
+    // OverlayFrame already assigns the content rectangle; do not overwrite it
+    // with the parent's full 448x720 rectangle during invalidate().
+    virtual void layout(u16,u16,u16,u16) override {}
     virtual tsl::elm::Element *requestFocus(tsl::elm::Element *,tsl::FocusDirection) override {return nullptr;}
 };
 
@@ -330,20 +329,9 @@ class ProfileKeyboardView : public tsl::elm::Element {
     std::string message;
     int selected_row=0,selected_col=0,pressed_row=-1,pressed_col=-1;
     bool dragging=false;
-    static constexpr int top=104,row_height=57,gap=3;
-    int key_left(int col,int count) {return getX()+getWidth()*col/count;}
-    int key_right(int col,int count) {return getX()+getWidth()*(col+1)/count;}
-    int key_top(int row) {return getY()+top+row*row_height;}
+    ProfileKeyboardLayout geometry(){return {getWidth(),getHeight()};}
     bool locate(int x,int y,int &row,int &col) {
-        const auto keys=model.rows();
-        const int dy=y-getY()-top;
-        if(dy<0 || x<getX() || x>=getX()+getWidth())return false;
-        row=dy/row_height;
-        if(row>=static_cast<int>(keys.size()) || dy%row_height>=row_height-gap)return false;
-        const int count=static_cast<int>(keys[row].size());
-        col=0;
-        while(col+1<count && x>=key_right(col,count))++col;
-        return x<key_right(col,count)-gap;
+        return geometry().hit(x-getX(),y-getY(),model.rows(),row,col);
     }
     void activate(int row,int col) {
         const auto keys=model.rows();
@@ -371,6 +359,8 @@ public:
         const int count=static_cast<int>(rows[selected_row].size());
         if(keys&HidNpadButton_A){activate(selected_row,selected_col);return true;}
         if(keys&HidNpadButton_Y){model.edit({"",ProfileKeyboard::Backspace});message.clear();return true;}
+        if(keys&HidNpadButton_L){model.move(-1);return true;}
+        if(keys&HidNpadButton_R){model.move(1);return true;}
         if(keys&HidNpadButton_X){model.edit({"",ProfileKeyboard::Language});selected_col=0;return true;}
         if(keys&HidNpadButton_AnyLeft){selected_col=std::max(0,selected_col-1);return true;}
         if(keys&HidNpadButton_AnyRight){selected_col=std::min(count-1,selected_col+1);return true;}
@@ -387,14 +377,18 @@ public:
         const bool inside=locate(x,y,row,col);
         using E=tsl::elm::TouchEvent;
         if(event==E::Touch) {
-            pressed_row=inside?row:-1;pressed_col=inside?col:-1;dragging=false;
+            const bool text_field=inBounds(x,y) && y<getY()+78;
+            pressed_row=inside?row:(text_field?-2:-1);pressed_col=inside?col:-1;dragging=false;
         } else if(event==E::Scroll)dragging=true;
         else if(event==E::Release) {
             int first_row=-1,first_col=-1;
             const bool match=inside && locate(ix,iy,first_row,first_col) &&
                 first_row==row && first_col==col && pressed_row==row && pressed_col==col && !dragging;
+            const bool text_tap=pressed_row==-2 && !dragging && inBounds(x,y) && y<getY()+78 &&
+                inBounds(ix,iy) && iy<getY()+78;
             pressed_row=pressed_col=-1;
             if(match){selected_row=row;selected_col=col;activate(row,col);}
+            else if(text_tap)model.place(geometry().caret(x-getX(),y-getY()));
         }
         return true;
     }
@@ -403,22 +397,24 @@ public:
         const int x=getX(),y=getY(),w=getWidth();
         r->drawRect(x,y,w,78,color(0xE333));
         const auto letters=ProfileKeyboard::split(model.value);
-        // 16 codepoints per line: worst-case 48 ASCII chars fit three lines.
-        for(size_t i=0;i<letters.size();i+=16) {
-            std::string line;
-            for(size_t j=i;j<std::min(i+16,letters.size());++j)line+=letters[j];
-            r->drawString(line.c_str(),false,x+6,y+20+static_cast<int>(i/16)*22,17,color(0xFFFF),w-12);
+        const int cell=std::max(1,(w-12)/16);
+        for(size_t i=0;i<letters.size();++i) {
+            const int lx=x+6+static_cast<int>(i%16)*cell,ly=y+21+static_cast<int>(i/16)*23;
+            r->drawString(letters[i].c_str(),false,lx+2,ly,17,color(0xFFFF),cell-3);
         }
-        if(model.value.empty())r->drawString("Введите имя",false,x+6,y+25,17,color(0xFAAA));
-        const std::string info=message.empty()?std::to_string(model.value.size())+"/48 байт · B отмена":message;
-        r->drawString(info.c_str(),false,x,y+95,14,color(message.empty()?0xFBBB:0xF55F),w);
+        const size_t caret=std::min(model.cursor,letters.size());
+        const int line=static_cast<int>(std::min<size_t>(caret/16,2)),column=static_cast<int>(caret-line*16);
+        r->drawRect(x+6+column*cell,y+4+line*23,2,20,color(0xA5F9));
+        const std::string info=message.empty()?std::to_string(model.value.size())+"/48 байт   L/R: курсор":message;
+        r->drawString(info.c_str(),false,x,y+96,14,color(message.empty()?0xFBBB:0xF55F),w);
         const auto keys=model.rows();
         for(int row=0;row<static_cast<int>(keys.size());++row) {
             const int count=static_cast<int>(keys[row].size());
             for(int col=0;col<count;++col) {
-                const int left=key_left(col,count),width=key_right(col,count)-left-gap,ky=key_top(row);
+                const auto rect=geometry().key(row,col,count);
+                const int left=x+rect.x,width=rect.w,ky=y+rect.y;
                 const bool chosen=selected_row==row&&selected_col==col;
-                r->drawRect(left,ky,width,row_height-gap,color(chosen?0xF586:row==5?0xF454:0xE444));
+                r->drawRect(left,ky,width,rect.h,color(chosen?0xF586:row==5?0xF454:0xE444));
                 const int font=row<4?20:row==4?13:18;
                 const auto &label=keys[row][col].label;
                 const int estimate=static_cast<int>(ProfileKeyboard::split(label).size())*font*3/5;
@@ -441,6 +437,10 @@ public:
             else if(view)view->error("Ошибка сохранения на SD");
         });
         frame->setContent(view);return frame;
+    }
+    bool handleInput(u64 down,u64,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
+        if(down&HidNpadButton_B){back_pending=true;return true;}
+        return false;
     }
     void update() override {if(back_pending){back_pending=false;tsl::goBack();return;}}
 };
@@ -704,7 +704,7 @@ public:
         enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
-        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.15 precision trace");
+        auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.15.1 · Precision");
         auto *list=new List();
         switch(page) {
         case Page::Main:
@@ -793,8 +793,8 @@ public:
             if(!cfg.st_sync)cycle(list,"Форма зоны стика",cfg.st_shape,2,shape_name);
             number(list,"Запас компенсации",cfg.anti_deadzone_buffer,0,4000,50);
             heading(list,"Обычный режим; при удержании — свой порог");
-            heading(list,"13500 ≈ 41,2% HID (пример Astroneer)");
-            heading(list,"Вкл.: стик и гироскоп используют общий порог");
+            heading(list,"0: компенсация выключена");
+            heading(list,"Общая: один порог для обоих");
             break;
         case Page::Extra:
             toggle(list,"Дополнительный режим",cfg.cursor_enabled);
@@ -809,7 +809,7 @@ public:
             number(list,"Чувствительность стика",cfg.cursor_stick_gain_pct,50,250,10,pct);
             number(list,"Быстрый поворот",cfg.cursor_fast_pct,0,300,15,pct);
             heading(list,"Действует только при удержании");
-            heading(list,"Порог игры не меняется, меняется выход стика");
+            heading(list,"Компенсация меняет выход стика");
             break;
         case Page::Mouse: {
             auto *left=new Item("Левая кнопка мыши",mouse_key_name(cfg.mouse_left_button));
@@ -868,7 +868,7 @@ public:
         case Page::Diagnostics:
             capture_row=action(list,"Тест GyroStick",capture_state_label(),[this]{
                 if(!fresh_status() || !status.active || status.live_target==GS_TARGET_MOUSE) {
-                    if(capture_row)capture_row->setValue("Включи GS в игре");return;
+                    if(capture_row)capture_row->setValue("Включите гироскоп");return;
                 }
                 if(start_capture()){if(capture_row)capture_row->setValue("3 с: B в игру");}
                 else if(capture_row)capture_row->setValue("Занято / ошибка SD");
@@ -877,7 +877,7 @@ public:
             heading(list,"B — в игру; квадрат / круг");
             action(list,"Текущие сигналы",">",[]{tsl::changeTo<GyroDiagGui>();});
             action(list,"Измерение мёртвой зоны",">",[]{tsl::changeTo<DeadzoneTestGui>();});
-            heading(list,"Тест: включи GyroStick, LS/RS");
+            heading(list,"Тест записи: выход на стик");
             break;
         case Page::System:
             cycle(list,"Источник",cfg.source,3,source_string);
@@ -898,7 +898,7 @@ public:
                 last_save=Clock::now();active_profile=0;rebuild_pending=true;return true;
             });
             action(list,"Закрыть оверлей полностью","A",[]{tsl::Overlay::get()->close();});
-            heading(list,"GyroStick / v0.15 precision trace");
+            heading(list,"GyroStick / v0.15.1");
             break;
         }
         frame->setContent(list);return frame;
@@ -921,7 +921,7 @@ public:
             if(profile_title)profile_title->setValue(active_profile?read_profile_name(active_profile):">");
         }
         if(page==Page::Diagnostics && capture_row)capture_row->setValue(capture_state_label());
-        if(page==Page::Slot && slot_name)slot_name->setText(read_profile_name(slot));
+        if(page==Page::Slot && slot_name)slot_name->setValue(read_profile_name(slot));
         if(page==Page::Profiles)for(unsigned n=1;n<=4;n++)if(profile_rows[n-1]) {
             profile_rows[n-1]->setText(read_profile_name(n));
             profile_rows[n-1]->setValue(profile_exists(n)?(active_profile==n?"Активен":">"):"Пусто");
@@ -1002,8 +1002,9 @@ public:
             if(have_status && target!=GS_TARGET_MOUSE) {
                 const bool st=status.control_mode==1;
                 const std::string ad=status.live_test?"Прямой тест":
-                    std::string(st?"ST ":"GS ")+(status.cursor_held?"кн. ":"")+
-                    "AD "+std::to_string(st?status.live_st_ad:status.live_ad);
+                    !status.active?"Выключено":status.control_mode==0?"Нет движения":
+                    std::string(st?"Стик ":"Гиро ")+(status.cursor_held?"кн. ":"")+
+                    std::to_string(st?status.live_st_ad:status.live_ad);
                 r->drawString(ad.c_str(),false,15,97,13,color(0xFFFF));
             }
         }
