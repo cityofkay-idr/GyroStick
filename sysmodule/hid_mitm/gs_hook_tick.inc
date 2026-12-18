@@ -11,7 +11,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_last_fused_observed=false;gs_last_fused_stamp=0;
         gs_hotkey_offset=GS_NO_PAD_RING;
         gs_combo_was_down=false;
-        gs_test_active=false;gs_test={};gs_test_read_ms=0;
+        gs_test_active=false;gs_test={};gs_test_read_ms=0;gs_test_published_id=0;gs_test_published_sample=0;
         gs_release_mouse();
         gs_mouse_motion=GsMouseMotion{};
         gs_mouse_virtual=gs_mouse_native_connected=false;
@@ -358,7 +358,7 @@ void HidSharedMemoryEntry::Tick() {
         gs_validate_test(&gs_test,static_cast<u32>(now)) && gs_test.target==gs_cfg.target_stick;
     if(gs_test_active) {
         // Exact output (no gain, compensation, gesture, smoothing or physical input).
-        adjusted_x=static_cast<int>(gs_test.value);adjusted_y=0;fresh=true;
+        adjusted_x=gs_test.x;adjusted_y=gs_test.y;fresh=true;
     } else if(was_test) {
         // Restore ordinary processing on the next sample, no retained test signal.
         gs_math.filtering=false;
@@ -492,6 +492,9 @@ void HidSharedMemoryEntry::Tick() {
         }
     }
     gs_live.fresh=actual_ok?1U:0U;
+    gs_live.test_ack=gs_test_active && actual_ok && actual_pad.sampling_number==gs_test_published_sample &&
+        gs_test.request_id==gs_test_published_id && gs_live.live_output_x==gs_test.x && gs_live.live_output_y==gs_test.y ? gs_test_published_id:0;
+    if(!gs_test_active){gs_test_published_id=0;gs_test_published_sample=0;}
     if(!actual_ok && gs_cfg.target_stick!=GS_TARGET_MOUSE)gs_live.live_output_x=gs_live.live_output_y=0;
     if(gs_capture_recording() && gs_cfg.target_stick!=GS_TARGET_MOUSE) {
         GsCaptureRow r{};r.kind=2;r.source=gs_source_used;r.report=gs_precision_report_id;
