@@ -125,11 +125,11 @@ typedef struct {
     uint32_t live_st_ad,live_st_micro,live_fast;
     uint32_t live_mouse_clutch;
     uint32_t applied_generation; // validated configuration currently loaded
-    uint32_t test_ack; // stamp of the command actually published
+    uint32_t test_ack; // request ID of the command actually published
     uint32_t checksum;
 } GyroStickStatus;
 
-typedef struct {uint32_t magic,stamp_ms;int32_t x,y;uint32_t target,checksum;} GsTestCommand;
+typedef struct {uint32_t magic,stamp_ms,request_id;int32_t x,y;uint32_t target,checksum;} GsTestCommand;
 uint32_t gs_step_value(uint32_t value,uint32_t step,int direction,uint32_t low,uint32_t high);
 uint32_t gs_snap_value(uint32_t offset,uint32_t step,uint32_t low,uint32_t high);
 void gs_seal_test(GsTestCommand *);
