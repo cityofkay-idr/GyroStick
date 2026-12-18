@@ -29,6 +29,15 @@ void gs_capture_result(u32 state) {
 }
 void gs_capture_save(bool complete) {
     if(!gs_capture_count){gs_capture_result(6);return;}
+    // A full wall-clock window without any accepted gyro or published HID
+    // cannot be called a complete end-to-end recording.
+    bool sensor=false,published=false;
+    for(u32 i=0;i<gs_capture_count;i++){
+        const auto &row=gs_capture_rows[i];
+        sensor|=row.kind==1 && (row.flags&1U);
+        published|=row.kind==3;
+    }
+    complete=complete && sensor && published;
     mkdir("sdmc:/config",0777);mkdir("sdmc:/config/gyrostick",0777);mkdir(GS_CAPTURE_DIR,0777);
     char date[32]="unknown-date";
     const time_t epoch=static_cast<time_t>(gs_capture_cmd.epoch);
