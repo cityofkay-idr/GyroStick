@@ -209,7 +209,7 @@ bool read_profile(unsigned slot) {
     value.calibrate_nonce=cfg.calibrate_nonce;
     // HUD and automatic calibration are application preferences, not game profiles.
     value.hud_stick=cfg.hud_stick;value.hud_clock=cfg.hud_clock;
-    value.auto_calibrate=cfg.auto_calibrate;
+    value.auto_calibrate=cfg.auto_calibrate;value.diagnostics_on=cfg.diagnostics_on;
     cfg=value;
     if(!save_cfg()){cfg=previous;return false;}
     return true;
@@ -405,7 +405,7 @@ public:
         const size_t caret=std::min(model.cursor,letters.size());
         const int line=static_cast<int>(std::min<size_t>(caret/16,2)),column=static_cast<int>(caret-line*16);
         r->drawRect(x+6+column*cell,y+4+line*23,2,20,color(0xA5F9));
-        const std::string info=message.empty()?std::to_string(model.value.size())+"/48 байт   L/R: курсор":message;
+        const std::string info=message.empty()?std::to_string(model.value.size())+"/48 байт · L/R: курсор":message;
         r->drawString(info.c_str(),false,x,y+96,14,color(message.empty()?0xFBBB:0xF55F),w);
         const auto keys=model.rows();
         for(int row=0;row<static_cast<int>(keys.size());++row) {
@@ -450,7 +450,24 @@ namespace {
 enum class Page {Main,Profiles,Slot,GS,ST,Deadzone,Extra,Mouse,Movement,Diagnostics,System};
 unsigned active_profile=0;
 using List=tsl::elm::List;
-using Item=tsl::elm::ListItem;
+class MenuItem : public tsl::elm::ListItem {
+public:
+    using tsl::elm::ListItem::ListItem;
+    void draw(tsl::gfx::Renderer *r) override {
+        const int x=getX()+12,y=getY(),w=std::max(1,int(getWidth())-24);
+        const auto color=[](u16 c){return tsl::gfx::Renderer::a(c);};
+        r->drawRect(getX(),y,getWidth(),1,color(0xF555));
+        const auto &name=getText();const auto &value=getValue();
+        const int title_y=value.empty()?y+44:y+26;
+        const auto title=r->limitStringLength(name,false,20,w);
+        r->drawString(title.c_str(),false,x,title_y,20,color(0xFFFF),w);
+        if(!value.empty()){
+            const auto shown=r->limitStringLength(value,false,17,w);
+            r->drawString(shown.c_str(),false,x,y+53,17,color(0xA5F9),w);
+        }
+    }
+};
+using Item=MenuItem;
 using Clock=std::chrono::steady_clock;
 Clock::time_point last_save{};
 uint32_t last_observed_status=0;
@@ -478,7 +495,7 @@ std::string clutch_key_name(unsigned v){
 }
 bool commit_field(uint32_t &field,uint32_t value,bool active_edit=false) {
     const auto previous=cfg;
-    if(!active_edit && Clock::now()-last_save>std::chrono::seconds(1) && fresh_status())
+    if(!active_edit && fresh_status() && status.applied_generation==cfg.generation)
         cfg.active=status.active;
     field=value;
     if(!save_cfg()){cfg=previous;return false;}
@@ -530,14 +547,14 @@ public:
     void draw(tsl::gfx::Renderer *r) override {
         const int x=getX()+14,y=getY(),w=std::max(1,int(getWidth())-28);
         auto col=[](u16 c){return tsl::gfx::Renderer::a(c);};
-        r->drawString(name.c_str(),false,x,y+22,16,col(0xFFFF));
+        r->drawString(r->limitStringLength(name,false,16,w).c_str(),false,x,y+18,16,col(0xFFFF));
         const auto val=label(value);
         const auto [vw,vh]=r->drawString(val.c_str(),false,0,0,17,tsl::style::color::ColorTransparent);
-        (void)vh;r->drawString(val.c_str(),false,x+w-int(vw),y+22,17,col(0xA5F9));
+        (void)vh;r->drawString(val.c_str(),false,x+std::max(0,w-int(vw)),y+37,17,col(0xA5F9),w);
         const int p=int(uint64_t(value-lo)*w/(hi-lo));
-        r->drawRect(x,y+48,w,4,col(0xF666));
-        r->drawRect(x,y+48,p,4,col(0xA5F9));
-        r->drawCircle(x+p,y+50,7,true,col(0xFFFF));
+        r->drawRect(x,y+54,w,4,col(0xF666));
+        r->drawRect(x,y+54,p,4,col(0xA5F9));
+        r->drawCircle(x+p,y+56,7,true,col(0xFFFF));
     }
     bool handleInput(u64 down,u64 held,const HidTouchState &,HidAnalogStickState,HidAnalogStickState) override {
         if(down&HidNpadButton_B)return false;
@@ -553,7 +570,7 @@ public:
         return true;
     }
     bool onTouch(tsl::elm::TouchEvent event,s32 x,s32 y,s32,s32,s32 ix,s32 iy) override {
-        if(event!=tsl::elm::TouchEvent::Release || !inBounds(ix,iy) || !inBounds(x,y))return false;
+        if(event!=tsl::elm::TouchEvent::Release || tsl::elm::Element::getInputMode()!=tsl::InputMode::Touch || !inBounds(ix,iy) || !inBounds(x,y) || iy<getY()+38 || y<getY()+38)return false;
         const int w=std::max(1,int(getWidth())-28);
         const uint64_t off=uint64_t(std::clamp(x-int(getX())-14,0,w))*(hi-lo)/w;
         set(gs_snap_value(static_cast<uint32_t>(off),step,lo,hi));
@@ -633,7 +650,7 @@ void stop_test() {remove(GS_TEST_PATH);remove(GS_TEST_PATH ".tmp");}
 uint32_t next_test_id() {
     static uint32_t last=0;
     uint32_t id=static_cast<uint32_t>(armTicksToNs(armGetSystemTick())/1000000ULL);
-    if(!id || id==last)id=last+1;
+    if(!id || (last && static_cast<int32_t>(id-last)<=0))id=last+1;
     if(!id)id=1;
     last=id;return id;
 }
@@ -720,7 +737,7 @@ class GyroGui : public tsl::Gui {
     bool rebuild_pending=false,back_pending=false;
     unsigned frames=0;
     Item *enabled=nullptr,*calibration=nullptr,*profile_title=nullptr,*slot_name=nullptr;
-    Item *mode_row=nullptr,*hud_row=nullptr,*clock_row=nullptr,*extra_row=nullptr,*capture_row=nullptr;
+    Item *mode_row=nullptr,*hud_row=nullptr,*clock_row=nullptr,*extra_row=nullptr,*capture_row=nullptr,*config_row=nullptr;
     std::array<Item*,4> profile_rows{};
     Item *sub(List *l,const std::string &name,Page p,const std::string &value=">") {
         return action(l,name,value,[p]{tsl::changeTo<GyroGui>(p);});
@@ -737,7 +754,7 @@ class GyroGui : public tsl::Gui {
 public:
     explicit GyroGui(Page p=Page::Main,unsigned n=0):page(p),slot(n){}
     virtual tsl::elm::Element *createUI() override {
-        enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=nullptr;
+        enabled=calibration=profile_title=slot_name=mode_row=hud_row=clock_row=extra_row=capture_row=config_row=nullptr;
         profile_rows.fill(nullptr);
         displayed_generation=cfg.generation;
         auto *frame=new tsl::elm::OverlayFrame("GyroStick","v0.15.1 · Precision");
@@ -760,6 +777,7 @@ public:
             sub(list,"Перемещение консоли",Page::Movement);
             sub(list,"Диагностика",Page::Diagnostics);
             sub(list,"Системные настройки",Page::System);
+            config_row=new Item("Настройки модуля","Ожидание");list->addItem(config_row);
             heading(list,"ZL+ZR+↑: GyroStick");
             heading(list,"L+R+↑+R3: Tesla");
             heading(list,"ZL+ZR+X: вкл/выкл");
@@ -774,7 +792,7 @@ public:
             heading(list,"Сохранить в пустой слот = создать");
             break;
         case Page::Slot:
-            slot_name=new Item("Профиль",read_profile_name(slot));
+            slot_name=new Item(read_profile_name(slot),"");
             list->addItem(slot_name);
             action(list,"Загрузить","A",[this]{
                 if(read_profile(slot)){active_profile=slot;last_save=Clock::now();back_pending=true;}
@@ -854,7 +872,7 @@ public:
             auto remap=[left,right](bool is_left,u64 k){
                 if(!action_key(k))return false;
                 const auto old=cfg;
-                if(Clock::now()-last_save>std::chrono::seconds(1) && fresh_status())cfg.active=status.active;
+                if(fresh_status() && status.applied_generation==cfg.generation)cfg.active=status.active;
                 auto &a=is_left?cfg.mouse_left_button:cfg.mouse_button;
                 auto &b=is_left?cfg.mouse_button:cfg.mouse_left_button;
                 auto next=(a+1)%5;
@@ -947,8 +965,9 @@ public:
         if(++frames%15)return;
         have_status=fresh_status();
         if(page==Page::Main) {
-            if(have_status && Clock::now()-last_save>std::chrono::seconds(1))cfg.active=status.active;
+            if(have_status && status.applied_generation==cfg.generation)cfg.active=status.active;
             if(enabled)enabled->setValue(cfg.active?"ON":"OFF");
+            if(config_row)config_row->setValue(!have_status?"Нет связи":status.applied_generation==cfg.generation?"Приняты":"Ожидание");
             if(mode_row)mode_row->setValue(mode_name(cfg.target_stick));
             if(hud_row)hud_row->setValue(cfg.hud_stick?"ON":"OFF");
             if(clock_row)clock_row->setValue(cfg.hud_clock?"ON":"OFF");
@@ -956,10 +975,10 @@ public:
             if(calibration)calibration->setValue(have_status?calibration_string(status.calibration_state):"A");
             if(profile_title)profile_title->setValue(active_profile?read_profile_name(active_profile):">");
         }
-        if(page==Page::Diagnostics && capture_row)capture_row->setValue(capture_state_label());
-        if(page==Page::Slot && slot_name)slot_name->setValue(read_profile_name(slot));
+        if(page==Page::Diagnostics && capture_row && capture_request_ms)capture_row->setValue(capture_state_label());
+        if(page==Page::Slot && slot_name && slot_name->getText()!=read_profile_name(slot))slot_name->setText(read_profile_name(slot));
         if(page==Page::Profiles)for(unsigned n=1;n<=4;n++)if(profile_rows[n-1]) {
-            profile_rows[n-1]->setText(read_profile_name(n));
+            const auto name=read_profile_name(n);if(profile_rows[n-1]->getText()!=name)profile_rows[n-1]->setText(name);
             profile_rows[n-1]->setValue(profile_exists(n)?(active_profile==n?"Активен":">"):"Пусто");
         }
     }
