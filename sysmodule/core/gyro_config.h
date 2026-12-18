@@ -132,6 +132,7 @@ typedef struct {
 typedef struct {uint32_t magic,stamp_ms,request_id;int32_t x,y;uint32_t target,checksum;} GsTestCommand;
 uint32_t gs_step_value(uint32_t value,uint32_t step,int direction,uint32_t low,uint32_t high);
 uint32_t gs_snap_value(uint32_t offset,uint32_t step,uint32_t low,uint32_t high);
+bool gs_test_vector(uint32_t amplitude,uint32_t direction,int32_t *x,int32_t *y);
 void gs_seal_test(GsTestCommand *);
 bool gs_validate_test(const GsTestCommand *,uint32_t now_ms);
 bool gs_motion_settings_changed(const GyroStickSettings *,const GyroStickSettings *);
