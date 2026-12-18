@@ -41,15 +41,19 @@ int main(){
     gs_capture_add(row);gs_capture_save(false);
     assert(result().state==5&&result().rows==1);
     begin(20000);gs_capture_add(row);gs_capture_save(true);
-    assert(result().state==3&&result().rows==1);
+    assert(result().state==5&&result().rows==1); // ticks alone are insufficient
+    begin(30000);GsCaptureRow sensor{};sensor.kind=1;sensor.flags=1;
+    GsCaptureRow published{};published.kind=3;
+    gs_capture_add(sensor);gs_capture_add(row);gs_capture_add(published);gs_capture_save(true);
+    assert(result().state==3&&result().rows==3);
     unsigned files=0,complete=0,partial=0;
     for(const auto &p:std::filesystem::directory_iterator(GS_CAPTURE_DIR)){
         FILE *f=fopen(p.path().c_str(),"rb");GsCaptureHeader h{};
         assert(f&&fread(&h,1,sizeof(h),f)==sizeof(h)&&fclose(f)==0);
-        assert(h.count==1&&h.header_bytes==sizeof(h)+sizeof(GyroStickSettings));
-        assert(std::filesystem::file_size(p)==h.header_bytes+h.row_bytes);
+        assert((h.count==1||h.count==3)&&h.header_bytes==sizeof(h)+sizeof(GyroStickSettings));
+        assert(std::filesystem::file_size(p)==h.header_bytes+h.count*h.row_bytes);
         ++files;if(h.flags&1)++complete;else ++partial;
     }
-    assert(files==2&&complete==1&&partial==1);
+    assert(files==3&&complete==1&&partial==2);
     puts("PASS capture outcome: empty rejected; partial and complete separately reported");
 }
