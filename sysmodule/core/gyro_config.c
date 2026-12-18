@@ -72,6 +72,16 @@ bool gs_validate_settings(const GyroStickSettings *s) {
        !gs_mouse_clutch_conflict(s->mouse_clutch_button,s->mouse_left_button) &&
        s->checksum==fnv1a((const unsigned char*)s,offsetof(GyroStickSettings,checksum));
 }
+bool gs_motion_settings_changed(const GyroStickSettings *a,const GyroStickSettings *b) {
+    // Application preferences, persistence counters and calibration request
+    // do not change the numerical response; keep live filter history.
+    GyroStickSettings x=*a,y=*b;
+    x.generation=y.generation=0;x.checksum=y.checksum=0;
+    x.hud_stick=y.hud_stick=0;x.hud_clock=y.hud_clock=0;
+    x.diagnostics_on=y.diagnostics_on=0;x.calibrate_nonce=y.calibrate_nonce=0;
+    x.auto_calibrate=y.auto_calibrate=0;
+    return memcmp(&x,&y,sizeof(x))!=0;
+}
 void gs_effective_settings(const GyroStickSettings *in,bool held,GyroStickSettings *out) {
     *out=*in;
     if(held && in->cursor_enabled) {
@@ -100,7 +110,7 @@ void gs_seal_test(GsTestCommand *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GsTestCommand,checksum));
 }
 bool gs_validate_test(const GsTestCommand *s,uint32_t now) {
-    return s && s->magic==GS_CONFIG_MAGIC && s->target<=GS_STICK_LEFT && s->value<=32767 &&
+    return s && s->magic==GS_CONFIG_MAGIC && s->target<=GS_STICK_LEFT && s->x>=-32767 && s->x<=32767 && s->y>=-32767 && s->y<=32767 &&
         (uint32_t)(now-s->stamp_ms)<=GS_TEST_LEASE_MS &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GsTestCommand,checksum));
 }
