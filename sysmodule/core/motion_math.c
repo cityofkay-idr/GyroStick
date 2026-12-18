@@ -198,11 +198,13 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
     const float wx=sample->wx-m->gyro_bias[0];
     const float wy=sample->wy-m->gyro_bias[1];
     const float wz=sample->wz-m->gyro_bias[2];
-    float horizontal=wy;
+    float horizontal=wy,vertical=wx;
     // Adaptive (player-space) and gravity-aligned (world-space) options.
     // Preserve the original local Y->camera-X mapping as mode 0.
     // World gravity resolves yaw/roll according to console posture.
-    if(config->orientation_mode && m->gravity_valid &&
+    if(m->precision_kernel && m->gravity_valid) {
+        gs_p_orient(wx,wy,wz,m->gravity_ref[0],m->gravity_ref[1],m->gravity_ref[2],config->orientation_mode,&horizontal,&vertical);
+    } else if(!m->precision_kernel && config->orientation_mode && m->gravity_valid &&
        m->gravity_norm>0.15f) {
         const float gy=m->gravity_ref[1]/m->gravity_norm;
         const float gz=m->gravity_ref[2]/m->gravity_norm;
@@ -221,7 +223,7 @@ bool gs_math_apply(GsMotionMath *m,const GyroStickSettings *config,
         }
     }
     float x=horizontal*(config->invert_x?-1.0f:1.0f);
-    float y=wx*(config->invert_y?-1.0f:1.0f);
+    float y=vertical*(config->invert_y?-1.0f:1.0f);
     if(m->precision_kernel && config->target_stick!=GS_TARGET_MOUSE) {
         // Filter actual angular velocity once per sensor report, before
         // applying the noise threshold, gain or game response.
