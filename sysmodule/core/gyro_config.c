@@ -110,7 +110,7 @@ void gs_seal_test(GsTestCommand *s) {
     if(s)s->checksum=fnv1a((const unsigned char*)s,offsetof(GsTestCommand,checksum));
 }
 bool gs_validate_test(const GsTestCommand *s,uint32_t now) {
-    return s && s->magic==GS_CONFIG_MAGIC && s->target<=GS_STICK_LEFT && s->x>=-32767 && s->x<=32767 && s->y>=-32767 && s->y<=32767 &&
+    return s && s->magic==GS_CONFIG_MAGIC && s->request_id!=0 && s->target<=GS_STICK_LEFT && s->x>=-32767 && s->x<=32767 && s->y>=-32767 && s->y<=32767 &&
         (uint32_t)(now-s->stamp_ms)<=GS_TEST_LEASE_MS &&
         s->checksum==fnv1a((const unsigned char*)s,offsetof(GsTestCommand,checksum));
 }
