@@ -14,10 +14,10 @@ extern "C" {
 #define GS_MOUSE_BUTTON_OFF 4U
 #define GS_CLUTCH_OFF 9U
 #define GS_CLUTCH_LEFT 0U
-#define GS_STATUS_VERSION 16U
+#define GS_STATUS_VERSION 17U
 #define GS_CONFIG_PATH "sdmc:/config/gyrostick/settings-v15.bin"
-#define GS_STATUS_PATH "sdmc:/config/gyrostick/status-v16.bin"
-#define GS_TEST_PATH "sdmc:/config/gyrostick/test-v15.bin"
+#define GS_STATUS_PATH "sdmc:/config/gyrostick/status-v17.bin"
+#define GS_TEST_PATH "sdmc:/config/gyrostick/test-v16.bin"
 #define GS_TEST_LEASE_MS 850U
 #define GS_CAPTURE_MAGIC UINT32_C(0x47534331)
 #define GS_CAPTURE_COMMAND_PATH "sdmc:/config/gyrostick/capture-request.bin"
@@ -124,14 +124,17 @@ typedef struct {
     uint32_t live_sense_x,live_sense_y,live_st_gain,live_ad,live_test,live_saturated;
     uint32_t live_st_ad,live_st_micro,live_fast;
     uint32_t live_mouse_clutch;
+    uint32_t applied_generation; // validated configuration currently loaded
+    uint32_t test_ack; // stamp of the command actually published
     uint32_t checksum;
 } GyroStickStatus;
 
-typedef struct {uint32_t magic,stamp_ms,value,target,checksum;} GsTestCommand;
+typedef struct {uint32_t magic,stamp_ms;int32_t x,y;uint32_t target,checksum;} GsTestCommand;
 uint32_t gs_step_value(uint32_t value,uint32_t step,int direction,uint32_t low,uint32_t high);
 uint32_t gs_snap_value(uint32_t offset,uint32_t step,uint32_t low,uint32_t high);
 void gs_seal_test(GsTestCommand *);
 bool gs_validate_test(const GsTestCommand *,uint32_t now_ms);
+bool gs_motion_settings_changed(const GyroStickSettings *,const GyroStickSettings *);
 void gs_effective_settings(const GyroStickSettings *,bool held,GyroStickSettings *);
 GyroStickSettings gs_default_settings(void);
 void gs_seal_settings(GyroStickSettings *);
